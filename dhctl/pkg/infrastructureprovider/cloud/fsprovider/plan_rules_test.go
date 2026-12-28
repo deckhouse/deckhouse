@@ -26,9 +26,10 @@ import (
 func TestLoadPlanRules_FileAbsent(t *testing.T) {
 	dir := t.TempDir()
 
-	rule, err := loadPlanRules(filepath.Join(dir, "terraform_versions.yml"))
+	rule, found, err := loadPlanRules(filepath.Join(dir, "terraform_versions.yml"))
 	require.NoError(t, err)
 	require.Nil(t, rule)
+	require.False(t, found)
 }
 
 func TestLoadPlanRules_ValidFile(t *testing.T) {
@@ -44,8 +45,9 @@ vmResource:
     value: VirtualMachine
 `), 0o644))
 
-	rule, err := loadPlanRules(infraVersionsFile)
+	rule, found, err := loadPlanRules(infraVersionsFile)
 	require.NoError(t, err)
+	require.True(t, found)
 	require.NotNil(t, rule)
 	require.Equal(t, "kubernetes_manifest", rule.Type)
 	require.NotNil(t, rule.FieldEquals)
@@ -58,7 +60,7 @@ func TestLoadPlanRules_MalformedYAML(t *testing.T) {
 	infraVersionsFile := filepath.Join(dir, "terraform_versions.yml")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "plan_rules.yml"), []byte("not: [valid"), 0o644))
 
-	_, err := loadPlanRules(infraVersionsFile)
+	_, _, err := loadPlanRules(infraVersionsFile)
 	require.Error(t, err)
 }
 
@@ -84,6 +86,38 @@ kubernetes:
 `), 0o644))
 
 	return path
+}
+
+func TestAttachBundlePlanRules_ExistingFileRequiresVMResourceAndValue(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "missing vmResource", content: "{}\n"},
+		{name: "missing fieldEquals value", content: "vmResource:\n  type: dvp_virtualmachine\n  fieldEquals:\n    path: spec\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			filename := filepath.Join(dir, terraformManagerDir, versionFile)
+			require.NoError(t, os.MkdirAll(filepath.Dir(filename), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(filename), planRulesFilename), []byte(tc.content), 0o600))
+
+			providers := settingsStore{"dvp": {
+				NamespaceVal:         new("deckhouse"),
+				TypeVal:              new("dvp"),
+				CloudNameVal:         new("dvp"),
+				VersionVal:           new("1.0.0"),
+				DestinationBinaryVal: new("terraform-provider-dvp"),
+				VMResourceTypeVal:    new("dvp_virtualmachine"),
+				UseOpenTofuVal:       new(false),
+			}}
+
+			err := attachBundlePlanRules(filename, providers)
+			require.Error(t, err)
+			require.NotErrorIs(t, err, errPlanRulesMissing, "an existing invalid file is not an absent-file compatibility case")
+			require.Contains(t, err.Error(), "vmResource")
+		})
+	}
 }
 
 func TestAttachBundlePlanRules_RequiresPlanRules(t *testing.T) {

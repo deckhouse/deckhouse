@@ -30,6 +30,17 @@ import (
 )
 
 func VersionContentProvider(ctx context.Context, s settings.ProviderSettings, metaConfig *config.MetaConfig) ([]byte, string, error) {
+	if metaConfig.Operation == "bootstrap" {
+		selected, found, err := config.TerraformVersionForMetaConfig(metaConfig)
+		if err != nil {
+			return nil, "", err
+		}
+
+		if found {
+			return version.GetVersionContent(s, selected), selected, nil
+		}
+	}
+
 	client, err := newVcdCloudClientFromMetaConfig(metaConfig)
 	if err != nil {
 		return nil, "", err

@@ -18,7 +18,41 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 )
+
+func TestParseCachePathConfigDefersBundleProviderValidation(t *testing.T) {
+	globalOptions := &options.GlobalOptions{
+		CandiDir:    "../../../../../candi",
+		ModulesDir:  "../../../../../modules",
+		DownloadDir: t.TempDir(),
+	}
+	store := config.NewSchemaStore(globalOptions)
+	require.NoError(t, store.UploadByPath("../../../../../candi/openapi/cluster_configuration.yaml"))
+	require.NoError(t, store.UploadByPath("../../../../../candi/openapi/init_configuration.yaml"))
+	t.Cleanup(func() {
+		require.NoError(t, store.UploadByPath("../../../../../modules/040-node-manager/candi/openapi/cluster_configuration.yaml"))
+		require.NoError(t, store.UploadByPath("../../../../../modules/040-node-manager/candi/openapi/init_configuration.yaml"))
+	})
+
+	metaConfig, err := parseCachePathConfig(t.Context(), `
+apiVersion: deckhouse.io/v1
+kind: ClusterConfiguration
+clusterType: Cloud
+cloud:
+  provider: Selectel
+  prefix: selectel-test
+podSubnetCIDR: 10.111.0.0/16
+serviceSubnetCIDR: 10.222.0.0/16
+kubernetesVersion: "Automatic"
+clusterDomain: "cluster.local"
+`, globalOptions, true)
+	require.NoError(t, err)
+	require.Equal(t, "selectel", metaConfig.ProviderName)
+	require.Equal(t, "selectel-test", metaConfig.ClusterPrefix)
+}
 
 func TestCachePathConfig(t *testing.T) {
 	const (

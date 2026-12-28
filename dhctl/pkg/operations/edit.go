@@ -33,9 +33,10 @@ import (
 // sanity-check flag. Each is optional — empty fields fall back to the same
 // defaults the globals carried (EDITOR env / "vi", os.TempDir, false).
 type EditOptions struct {
-	Editor      string
-	TmpDir      string
-	SanityCheck bool
+	Editor            string
+	TmpDir            string
+	SanityCheck       bool
+	ProviderBundleDir string
 	// OnAbsent runs when the edited Secret does not exist, before SecretEdit
 	// falls back to creating it. Returning an error refuses the edit — a
 	// missing Secret is sometimes not an invitation to create one (see
@@ -114,7 +115,12 @@ func Edit(ctx context.Context, data []byte, globalOptions *options.GlobalOptions
 		return nil, err
 	}
 
-	_, err = schemaStore.Validate(ctx, &modifiedData, config.ValidateOptionValidateExtensions(true))
+	_, err = schemaStore.Validate(
+		ctx,
+		&modifiedData,
+		config.ValidateOptionValidateExtensions(true),
+		config.ValidateOptionProviderBundleDir(opts.ProviderBundleDir),
+	)
 	if err != nil {
 		return nil, err
 	}

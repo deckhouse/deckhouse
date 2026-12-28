@@ -527,7 +527,7 @@ func (md *ModuleDocs) moduleRepo(moduleName, sourceName string) (string, *image.
 		return "", nil, fmt.Errorf("ModuleConfig %q refers to ModuleSource %q, which is not in the configuration", moduleName, sourceName)
 	}
 
-	conf, err := buildRegistryConfig(md.docs)
+	conf, _, err := buildRegistryConfig(md.docs)
 	if err != nil {
 		return "", nil, err
 	}
@@ -556,7 +556,7 @@ func (md *ModuleDocs) sourceCandidates() []moduleSourceCandidate {
 
 	if md.source(defaultModuleSourceName) == nil {
 		c := moduleSourceCandidate{repo: modulesRepoSuffix}
-		conf, err := buildRegistryConfig(md.docs)
+		conf, _, err := buildRegistryConfig(md.docs)
 		if err != nil {
 			c.err = err
 		} else {

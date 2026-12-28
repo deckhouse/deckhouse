@@ -15,12 +15,15 @@
 package infrastructureprovider
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/tests"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/input"
 )
@@ -244,4 +247,32 @@ metadata:
 
 	err := validator.ValidateProviderInstanceClasses()
 	require.NoError(t, err)
+}
+
+func TestInstanceClassValidatorDescriptorAcceptsLegacyYandex(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "provider.yaml"), []byte(`apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: yandex
+spec:
+  machines:
+    instanceClass:
+      kind: YandexInstanceClass
+`), 0o600))
+	provider, found, err := providerdir.LoadProviderYAML(dir)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "deckhouse.io/v1", provider.Spec.Machines.InstanceClass.APIVersion)
+
+	validator := NewInstanceClassValidator(&config.MetaConfig{
+		ProviderName:  "yandex",
+		InfraProvider: provider,
+		ResourcesYAML: `apiVersion: deckhouse.io/v1alpha1
+kind: YandexInstanceClass
+metadata:
+  name: worker
+`,
+	})
+	require.NoError(t, validator.ValidateProviderInstanceClasses())
 }

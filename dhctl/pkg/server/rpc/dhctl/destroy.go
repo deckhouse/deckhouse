@@ -199,14 +199,11 @@ func (s *Service) destroy(ctx context.Context, p *destroyParams) *pb.DestroyResu
 		// bundle: commander sends no registry_config, so the registry is unknown
 		// here (no cluster connection yet) and an eager pull hits the wrong
 		// registry. The operation below delivers the bundle from the cluster.
-		metaConfig, err = config.ParseConfigFromData(
+		metaConfig, err = parseCachePathConfig(
 			ctx,
 			cachePathConfig(p.request.Resources, p.request.ClusterConfig, p.request.InitConfig, p.request.ProviderSpecificClusterConfig),
-			config.DummyValidatorProvider(),
 			s.params.GlobalOptions,
-			config.ValidateOptionCommanderMode(p.request.Options.CommanderMode),
-			config.ValidateOptionStrictUnmarshal(p.request.Options.CommanderMode),
-			config.ValidateOptionValidateExtensions(p.request.Options.CommanderMode),
+			p.request.Options.CommanderMode,
 		)
 		if err != nil {
 			return fmt.Errorf("parsing cluster meta config: %w", err)

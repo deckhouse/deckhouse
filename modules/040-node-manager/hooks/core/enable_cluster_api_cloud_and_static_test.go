@@ -17,6 +17,8 @@ limitations under the License.
 package core
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
@@ -80,6 +82,67 @@ data:
 
 	f := HookExecutionConfigInit(`{"global":{"discovery":{"kubernetesVersion": "1.16.15", "kubernetesVersions":["1.16.15"], "clusterUUID":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}},"nodeManager":{"internal": {}}}`, `{}`)
 	f.RegisterCRD("deckhouse.io", "v1", "NodeGroup", false)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "InfraProvider", false)
+
+	Context("InfraProvider CAPI engine", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(infraProviderCAPI))
+			f.RunHook()
+		})
+
+		It("enables CAPI without a legacy capiClusterName", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.capiControllerManagerEnabled").Bool()).To(BeTrue())
+		})
+	})
+
+	Context("InfraProvider state", func() {
+		It("keeps legacy CAPI active while the provider is Pending", func() {
+			pending := infraProviderCAPI[:strings.Index(infraProviderCAPI, "status:")]
+
+			f.ValuesSet("nodeManager.internal.cloudProvider.capiClusterName", "legacy")
+			f.BindingContexts.Set(f.KubeStateSet(pending))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.capiControllerManagerEnabled").Bool()).To(BeTrue())
+		})
+
+		It("does not enable provider CAPI from a stale Accepted condition", func() {
+			stale := strings.Replace(infraProviderCAPI, "observedGeneration: 1", "observedGeneration: 0", 1)
+
+			f.ValuesSet("nodeManager.internal.cloudProvider.capiClusterName", "legacy")
+			f.BindingContexts.Set(f.KubeStateSet(stale))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.capiControllerManagerEnabled").Bool()).To(BeFalse())
+		})
+
+		It("keeps legacy CAPI active after a confirmed module downgrade", func() {
+			downgraded := strings.Replace(infraProviderCAPI, `status: "True"`, `status: "False"`, 1)
+			downgraded = strings.Replace(downgraded, "reason: Valid", "reason: ModuleDowngraded", 1)
+
+			f.ValuesSet("nodeManager.internal.cloudProvider.capiClusterName", "legacy")
+			f.BindingContexts.Set(f.KubeStateSet(downgraded))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.capiControllerManagerEnabled").Bool()).To(BeTrue())
+		})
+
+		It("does not use legacy CAPI for an ordinary rejection", func() {
+			rejected := strings.Replace(infraProviderCAPI, `status: "True"`, `status: "False"`, 1)
+			rejected = strings.Replace(rejected, "reason: Valid", "reason: InvalidReference\n    message: parameters secret is invalid", 1)
+
+			f.ValuesSet("nodeManager.internal.cloudProvider.capiClusterName", "legacy")
+			f.BindingContexts.Set(f.KubeStateSet(rejected))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.capiControllerManagerEnabled").Bool()).To(BeFalse())
+		})
+	})
 
 	Context("Empty cluster", func() {
 		BeforeEach(func() {

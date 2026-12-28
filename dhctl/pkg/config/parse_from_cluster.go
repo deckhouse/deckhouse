@@ -21,10 +21,13 @@ import (
 	"fmt"
 	"strings"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/normalize"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/global"
@@ -33,11 +36,76 @@ import (
 )
 
 const (
-	clusterConfigSecretName = "d8-cluster-configuration"
+	ClusterConfigSecretName = "d8-cluster-configuration"
 
 	// LegacyProviderClusterConfigSecret holds the pre-mc-flow provider config.
 	LegacyProviderClusterConfigSecret = "d8-provider-cluster-configuration"
+
+	ConfigSourceClusterConfiguration = "clusterConfiguration"
+	ConfigSourceModuleConfig         = "moduleConfig"
 )
+
+var infraProviderGVR = schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1alpha1", Resource: "infraproviders"}
+
+func ResolveConfigSource(ctx context.Context, kubeClient *client.KubernetesClient, ip *v1alpha1.InfraProvider) (string, error) {
+	if ip == nil {
+		return "", nil
+	}
+
+	ref := ip.Spec.Machines.ParametersRef
+	if ref == nil {
+		ref = &v1alpha1.SecretReference{
+			Namespace: CloudProviderNamespace(ip.Name),
+			Name:      CloudProviderNamespace(ip.Name) + "-parameters",
+		}
+	}
+
+	secret, err := kubeClient.CoreV1().Secrets(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		return "", nil
+	}
+
+	if err != nil {
+		return "", fmt.Errorf("get provider parameters Secret %q: %w", ref.Namespace+"/"+ref.Name, err)
+	}
+
+	raw, found := secret.Data[v1alpha1.SecretKeyConfigSource]
+	if !found {
+		return "", nil
+	}
+
+	source := string(raw)
+	switch source {
+	case ConfigSourceClusterConfiguration, ConfigSourceModuleConfig:
+		return source, nil
+	default:
+		return "", fmt.Errorf("parse %s in provider parameters Secret %q: unsupported value %q, expected %q or %q",
+			v1alpha1.SecretKeyConfigSource, ref.Namespace+"/"+ref.Name, source,
+			ConfigSourceClusterConfiguration, ConfigSourceModuleConfig)
+	}
+}
+
+func infraProviderFromCluster(ctx context.Context, kubeCl *client.KubernetesClient, providerName string) (*v1alpha1.InfraProvider, error) {
+	obj, err := kubeCl.Dynamic().Resource(infraProviderGVR).Get(ctx, strings.ToLower(providerName), metav1.GetOptions{})
+	if k8serrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get InfraProvider %q: %w", providerName, err)
+	}
+
+	raw, err := json.Marshal(obj.Object)
+	if err != nil {
+		return nil, fmt.Errorf("marshal InfraProvider %q: %w", providerName, err)
+	}
+
+	provider, err := normalize.ParseAndNormalize(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse InfraProvider %q: %w", providerName, err)
+	}
+
+	return provider, nil
+}
 
 // clusterConfigFromCluster is the d8-cluster-configuration Secret split into
 // what callers need.
@@ -51,9 +119,9 @@ type clusterConfigFromCluster struct {
 }
 
 func readClusterConfigFromCluster(ctx context.Context, kubeCl *client.KubernetesClient) (clusterConfigFromCluster, error) {
-	secret, err := kubeCl.CoreV1().Secrets(global.ConfigsNS).Get(ctx, clusterConfigSecretName, metav1.GetOptions{})
+	secret, err := kubeCl.CoreV1().Secrets(global.ConfigsNS).Get(ctx, ClusterConfigSecretName, metav1.GetOptions{})
 	if kubeerrors.IsConnectionLoss(err) {
-		return clusterConfigFromCluster{}, fmt.Errorf("%w: get Secret %q: %w", ErrParseConfigTransient, clusterConfigSecretName, err)
+		return clusterConfigFromCluster{}, fmt.Errorf("%w: get Secret %q: %w", ErrParseConfigTransient, ClusterConfigSecretName, err)
 	}
 	if err != nil {
 		return clusterConfigFromCluster{}, err
@@ -86,6 +154,33 @@ func ClusterUsesProviderModuleConfig(ctx context.Context, kubeCl *client.Kuberne
 	cfg, err := readClusterConfigFromCluster(ctx, kubeCl)
 	if err != nil || cfg.Provider == "" {
 		return false, err
+	}
+
+	provider, err := infraProviderFromCluster(ctx, kubeCl, cfg.Provider)
+	if err != nil {
+		return false, err
+	}
+
+	if provider != nil {
+		source, err := ResolveConfigSource(ctx, kubeCl, provider)
+		if err != nil {
+			return false, err
+		}
+
+		switch source {
+		case ConfigSourceModuleConfig:
+			return true, nil
+		case ConfigSourceClusterConfiguration:
+			return false, nil
+		}
+	}
+
+	_, err = kubeCl.CoreV1().Secrets(global.ConfigsNS).Get(ctx, LegacyProviderClusterConfigSecret, metav1.GetOptions{})
+	if err == nil {
+		return false, nil
+	}
+	if !k8serrors.IsNotFound(err) {
+		return false, fmt.Errorf("get legacy provider cluster configuration Secret: %w", err)
 	}
 
 	// Ask the API directly instead of going through loadCloudProviderModuleConfig:
@@ -125,8 +220,9 @@ func getEnabledModuleConfig(ctx context.Context, kubeCl *client.KubernetesClient
 type nilType *struct{}
 
 type fromClusterMetaConfigFiller struct {
-	kubeCl      *client.KubernetesClient
-	schemaStore *SchemaStore
+	kubeCl            *client.KubernetesClient
+	schemaStore       *SchemaStore
+	providerBundleDir string
 }
 
 func newFromClusterMetaConfigFiller(kubeCl *client.KubernetesClient, schemaStore *SchemaStore) *fromClusterMetaConfigFiller {
@@ -136,14 +232,32 @@ func newFromClusterMetaConfigFiller(kubeCl *client.KubernetesClient, schemaStore
 	}
 }
 
-// Cloud loads cloud-provider configuration from the running cluster. Two
-// markers exist — the enabled cloud-provider-<name> ModuleConfig (mc-flow) and
-// the legacy d8-provider-cluster-configuration Secret — and both are loaded when
-// present: a cluster mid-migration carries both, with PCC staying the source
-// of truth for the typed fields. Neither present is an error.
+// Cloud loads cloud-provider configuration from the running cluster. A published
+// moduleConfig source selects ModuleConfig; otherwise both markers are loaded
+// and PCC keeps the legacy flow. If neither marker exists, loading fails.
 func (f *fromClusterMetaConfigFiller) Cloud(ctx context.Context, metaConfig *MetaConfig) (nilType, error) {
 	if err := metaConfig.prepareProviderName(); err != nil {
 		return nil, err
+	}
+
+	if metaConfig.InfraProvider == nil {
+		provider, err := infraProviderFromCluster(ctx, f.kubeCl, metaConfig.ProviderName)
+		if err != nil {
+			return nil, err
+		}
+
+		metaConfig.InfraProvider = provider
+	}
+
+	configSource := ""
+
+	if metaConfig.InfraProvider != nil {
+		resolvedSource, err := ResolveConfigSource(ctx, f.kubeCl, metaConfig.InfraProvider)
+		if err != nil {
+			return nil, err
+		}
+
+		configSource = resolvedSource
 	}
 
 	mc, err := loadCloudProviderModuleConfig(ctx, f.kubeCl, metaConfig.ProviderName, f.schemaStore)
@@ -160,12 +274,42 @@ func (f *fromClusterMetaConfigFiller) Cloud(ctx context.Context, metaConfig *Met
 	}
 	metaConfig.ModuleConfigs = append(metaConfig.ModuleConfigs, moduleConfigs...)
 
-	pcc, err := loadLegacyProviderClusterConfig(ctx, f.kubeCl, f.schemaStore)
+	if configSource == ConfigSourceModuleConfig {
+		if mc == nil {
+			return nil, fmt.Errorf("provider parameters Secret selects %q, but enabled ModuleConfig %q was not found",
+				ConfigSourceModuleConfig, CloudProviderModuleName(metaConfig.ProviderName))
+		}
+
+		metaConfig.ProviderClusterConfig = nil
+
+		return nil, nil
+	}
+
+	pcc, err := loadLegacyProviderClusterConfig(ctx, f.kubeCl, f.schemaStore, f.providerBundleDir)
 	if err != nil {
 		return nil, err
 	}
 	if pcc != nil {
+		var kind string
+		if err := json.Unmarshal(pcc["kind"], &kind); err != nil {
+			return nil, fmt.Errorf("parse provider cluster configuration kind: %w", err)
+		}
+
+		providerKind, knownProvider, err := resolveProviderKindForStore(metaConfig.OriginalProviderName, f.providerBundleDir, f.schemaStore)
+		if err != nil {
+			return nil, err
+		}
+
+		if knownProvider && providerKind != "" && kind != providerKind {
+			return nil, fmt.Errorf("unknown kind, expected %q", providerKind)
+		}
+
 		metaConfig.ProviderClusterConfig = pcc
+	}
+
+	if configSource == ConfigSourceClusterConfiguration && pcc == nil {
+		return nil, fmt.Errorf("provider parameters Secret selects %q, but Secret %q was not found in namespace %q",
+			ConfigSourceClusterConfiguration, LegacyProviderClusterConfigSecret, global.ConfigsNS)
 	}
 
 	if mc == nil && pcc == nil {
@@ -245,7 +389,7 @@ func moduleConfigFromUnstructured(ctx context.Context, obj *unstructured.Unstruc
 	return mc, nil
 }
 
-func loadLegacyProviderClusterConfig(ctx context.Context, kubeCl *client.KubernetesClient, schemaStore *SchemaStore) (map[string]json.RawMessage, error) {
+func loadLegacyProviderClusterConfig(ctx context.Context, kubeCl *client.KubernetesClient, schemaStore *SchemaStore, providerBundleDir string) (map[string]json.RawMessage, error) {
 	secret, err := kubeCl.CoreV1().Secrets(global.ConfigsNS).Get(ctx, LegacyProviderClusterConfigSecret, metav1.GetOptions{})
 	if k8serrors.IsNotFound(err) {
 		return nil, nil
@@ -253,15 +397,17 @@ func loadLegacyProviderClusterConfig(ctx context.Context, kubeCl *client.Kuberne
 	if err != nil {
 		return nil, fmt.Errorf("get Secret %q: %w", LegacyProviderClusterConfigSecret, err)
 	}
-	return parseLegacyProviderClusterConfig(ctx, secret, schemaStore)
+
+	return parseLegacyProviderClusterConfig(ctx, secret, schemaStore, providerBundleDir)
 }
 
-func parseLegacyProviderClusterConfig(ctx context.Context, secret *corev1.Secret, schemaStore *SchemaStore) (map[string]json.RawMessage, error) {
+func parseLegacyProviderClusterConfig(ctx context.Context, secret *corev1.Secret, schemaStore *SchemaStore, providerBundleDir string) (map[string]json.RawMessage, error) {
 	data, ok := secret.Data["cloud-provider-cluster-configuration.yaml"]
 	if !ok || len(data) == 0 {
 		return nil, fmt.Errorf("cloud-provider-cluster-configuration.yaml not found in Secret or empty")
 	}
-	if _, err := schemaStore.Validate(ctx, &data); err != nil {
+
+	if _, err := schemaStore.Validate(ctx, &data, ValidateOptionProviderBundleDir(providerBundleDir)); err != nil {
 		return nil, fmt.Errorf("validate provider cluster configuration: %w", err)
 	}
 	var parsed map[string]json.RawMessage

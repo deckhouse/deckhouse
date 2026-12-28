@@ -17,6 +17,8 @@ limitations under the License.
 package nodeconfig
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -24,9 +26,11 @@ import (
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	providercrd "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/crd"
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	v1alpha1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha1"
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	_ "github.com/deckhouse/node-controller/internal/controller/nodeoperation"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
@@ -54,6 +58,9 @@ func TestNodeConfigControllerEnvtest(t *testing.T) {
 }
 
 var _ = BeforeSuite(func() {
+	infraProviderCRD := filepath.Join(GinkgoT().TempDir(), "infraprovider.yaml")
+	Expect(os.WriteFile(infraProviderCRD, providercrd.YAML(), 0o600)).To(Succeed())
+
 	// Both controllers registered themselves via their package init(): the
 	// disruption of a node is a conversation between them, so the suite runs
 	// the pair the cluster runs.
@@ -64,14 +71,19 @@ var _ = BeforeSuite(func() {
 			deckhousev1.AddToScheme,
 			internalv1alpha1.AddToScheme,
 			v1alpha1.AddToScheme,
+			func(scheme *k8sruntime.Scheme) error {
+				cloudprovider.AddInfraProviderToScheme(scheme)
+				return nil
+			},
 		},
-		testenv.CRDPaths(
+
+		append(testenv.CRDPaths(
 			testenv.WithNodeGroupCRDFile(),
 			testenv.WithNodeManager(testenv.NodeConfigCRDFile),
 			testenv.WithNodeManager(testenv.NodeOperationCRDFile),
 			testenv.WithNodeManager(testenv.NodeExtensionRequestCRDFile),
 			testenv.WithNodeManager(testenv.NodeStaticPodRequestCRDFile),
-		)...,
+		), infraProviderCRD)...,
 	)
 	DeferCleanup(stop)
 

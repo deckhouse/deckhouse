@@ -88,6 +88,11 @@ rules:
 - apiGroups: ["deckhouse.io"]
   resources: ["nodegroups"]
   verbs: ["get", "list", "watch", "patch", "update", "create", "delete"]
+# In-cluster dhctl discovers InfraProvider before reading its explicit parametersRef
+# and provider-specific InstanceClass GVK.
+- apiGroups: ["deckhouse.io"]
+  resources: ["infraproviders"]
+  verbs: ["get", "list", "watch"]
 # In-cluster dhctl takes the registry to pull from out of the registry module's configuration:
 # on a cluster whose pull path that module manages, deckhouse-registry names the in-cluster registry,
 # which from the pod network is the node agent's address and nothing else.
@@ -155,6 +160,33 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: d8:terraform-manager:terraform-auto-converger
+subjects:
+- kind: ServiceAccount
+  name: terraform-auto-converger
+  namespace: d8-system
+---
+# Aggregates explicit-GVK InstanceClass reads from provider modules. The legacy
+# computed-plural rule above remains for Phase 1 compatibility.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:terraform-manager:terraform-auto-converger:aggregated-role
+  {{- include "helm_lib_module_labels" (list . (dict "app" "terraform-auto-converger")) | nindent 2 }}
+rules: []
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        terraform-manager.deckhouse.io/aggregate-to-terraform-auto-converger: "true"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: d8:terraform-manager:terraform-auto-converger:aggregated-role
+  {{- include "helm_lib_module_labels" (list . (dict "app" "terraform-auto-converger")) | nindent 2 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: d8:terraform-manager:terraform-auto-converger:aggregated-role
 subjects:
 - kind: ServiceAccount
   name: terraform-auto-converger

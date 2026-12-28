@@ -127,3 +127,12 @@ func fieldValue(spec map[string]any, field string) (any, error) {
 	}
 	return normalized, nil
 }
+
+func FormatProviderChanges(changes []Change) string {
+	parts := make([]string, 0, len(changes))
+	for _, change := range changes {
+		parts = append(parts, "parameters."+change.Path)
+	}
+
+	return strings.Join(parts, ", ")
+}

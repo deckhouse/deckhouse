@@ -83,3 +83,30 @@ func TestLoadFilesFailsWithoutLibrary(t *testing.T) {
 	_, err := LoadFiles(t.Context(), c)
 	require.Error(t, err)
 }
+
+func TestWithProviderBootstrapNetworks(t *testing.T) {
+	original := &Files{
+		text: map[string]string{
+			"lib.sh.tpl":                       "library",
+			"bootstrap-networks-custom.sh.tpl": "baked",
+		},
+		binary: map[string][]byte{"minget": []byte("minget")},
+	}
+
+	overlaid := original.WithProviderBootstrapNetworks("custom", "from Secret")
+
+	require.NotSame(t, original, overlaid)
+	assert.Equal(t, "from Secret", overlaid.Get("candi/cloud-providers/custom/bashible/bootstrap-networks.sh.tpl"))
+	assert.Equal(t, "library", overlaid.Get("lib.sh.tpl"))
+	assert.Equal(t, []byte("minget"), overlaid.Binary("minget"))
+	assert.Equal(t, "baked", original.Get("candi/cloud-providers/custom/bashible/bootstrap-networks.sh.tpl"))
+	assert.Equal(t, "library", original.Get("lib.sh.tpl"))
+	assert.Equal(t, []byte("minget"), original.Binary("minget"))
+}
+
+func TestWithProviderBootstrapNetworksWithoutProvider(t *testing.T) {
+	files := &Files{text: map[string]string{"lib.sh.tpl": "library"}}
+
+	assert.Same(t, files, files.WithProviderBootstrapNetworks("", "ignored"))
+	assert.Empty(t, files.Get("bootstrap-networks-.sh.tpl"))
+}

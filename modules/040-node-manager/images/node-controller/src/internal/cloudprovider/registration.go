@@ -31,10 +31,12 @@ type Registration struct {
 	Region string
 	Zones  []string
 
-	InstanceClassKind       string
-	InstanceClassAPIVersion string
-	MachineClassKind        string
-	SSHPublicKey            string
+	InstanceClassKind               string
+	InstanceClassAPIVersion         string
+	MachineClassKind                string
+	MachineCreationTimeoutOverrides map[string]string
+	SSHPublicKey                    string
+	CloudConfigMounts               []string
 
 	CAPIClusterName                string
 	CAPIClusterKind                string
@@ -48,6 +50,9 @@ type Registration struct {
 
 	// Data is the whole Secret decoded, which the bashible context publishes verbatim.
 	Data map[string]any
+
+	Snapshot          *ValidatedSnapshot
+	FromInfraProvider bool
 }
 
 // IsStatic reports that the nodes resolved to this registration run in no cloud: an empty type is
@@ -61,6 +66,26 @@ func (r Registration) HasCAPI() bool {
 	return r.CAPIClusterKind != ""
 }
 
+func (r Registration) BashibleData() map[string]any {
+	if !r.FromInfraProvider {
+		return r.Data
+	}
+
+	data := make(map[string]any, 12)
+
+	for _, key := range []string{
+		"type", "region", "zones", InstanceClassKindKey, InstanceClassAPIVersionKey,
+		"machineClassKind", "sshPublicKey", "capiClusterName", "capiClusterKind",
+		"capiClusterAPIVersion", "capiMachineTemplateKind", "capiMachineTemplateAPIVersion",
+	} {
+		if value, ok := r.Data[key]; ok {
+			data[key] = value
+		}
+	}
+
+	return data
+}
+
 // ValidateCore checks the part of the registration every cloud provider publishes, regardless
 // of whether it currently uses CAPI, MCM, or both.
 //
@@ -72,9 +97,11 @@ func (r Registration) ValidateCore() error {
 	if strings.TrimSpace(r.Type) == "" {
 		missing = append(missing, "type")
 	}
-	if strings.TrimSpace(r.Region) == "" {
+
+	if strings.TrimSpace(r.Region) == "" && (!r.FromInfraProvider || r.MachineClassKind != "") {
 		missing = append(missing, "region")
 	}
+
 	if strings.TrimSpace(r.InstanceClassKind) == "" {
 		missing = append(missing, "instanceClassKind")
 	}
@@ -96,20 +123,10 @@ func (r Registration) ValidateCore() error {
 	if r.Type != strings.ToLower(r.Type) {
 		return fmt.Errorf("cloud-provider registration type %q must be lowercase", r.Type)
 	}
-	if r.hasAnyCAPIField() {
-		if err := r.ValidateCAPI(); err != nil {
-			return err
-		}
-	}
 	if !r.HasCAPI() && strings.TrimSpace(r.MachineClassKind) == "" {
 		return fmt.Errorf("cloud-provider registration enables neither CAPI nor MCM")
 	}
 	return nil
-}
-
-func (r Registration) hasAnyCAPIField() bool {
-	return r.CAPIClusterName != "" || r.CAPIClusterKind != "" || r.CAPIClusterAPIVersion != "" ||
-		r.CAPIMachineTemplateKind != "" || r.CAPIMachineTemplateAPIVersion != ""
 }
 
 // ValidateCAPI checks the complete CAPI group. Publishing only part of it is never useful: both

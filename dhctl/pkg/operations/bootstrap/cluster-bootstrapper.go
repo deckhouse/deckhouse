@@ -1118,7 +1118,10 @@ func (b *ClusterBootstrapper) bootstrapBaseInfra(ctx context.Context, bctx *boot
 			return err
 		}
 
-		baseOutputs, err := infrastructure.ApplyPipeline(ctx, baseRunner, "Kubernetes cluster", &b.Options.Global, infrastructure.GetBaseInfraResult)
+		baseOutputs, err := infrastructure.ApplyPipeline(ctx, baseRunner, "Kubernetes cluster", &b.Options.Global,
+			func(ctx context.Context, runner infrastructure.RunnerInterface, globalOptions *options.GlobalOptions) (*infrastructure.PipelineOutputs, error) {
+				return infrastructure.GetBaseInfraResultWithProviderBundle(ctx, runner, globalOptions, bctx.metaConfig.ProviderBundleDir)
+			})
 		if err != nil {
 			return err
 		}

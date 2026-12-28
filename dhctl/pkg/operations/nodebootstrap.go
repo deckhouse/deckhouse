@@ -24,6 +24,7 @@ import (
 	"sync"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/hashicorp/go-multierror"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
@@ -40,10 +41,18 @@ import (
 )
 
 func IsSequentialNodesBootstrap(cfg *config.MetaConfig) bool {
-	seqEnv := os.Getenv("DHCTL_PARALLEL_CLOUD_PERMANENT_NODES_BOOTSTRAP")
+	if os.Getenv("DHCTL_PARALLEL_CLOUD_PERMANENT_NODES_BOOTSTRAP") == "false" {
+		return true
+	}
+
+	if cfg.InfraProvider != nil && cfg.InfraProvider.Spec.Cluster != nil &&
+		cfg.InfraProvider.Spec.Cluster.NodeCreationPolicy != "" {
+		return cfg.InfraProvider.Spec.Cluster.NodeCreationPolicy == v1alpha1.NodeCreationPolicySequential
+	}
+
 	// vcd doesn't support parallel creating nodes in same vapp
 	// https://github.com/vmware/terraform-provider-vcd/issues/530
-	return seqEnv == "false" || cfg.ProviderName == "vcd"
+	return cfg.InfraProvider == nil && cfg.ProviderName == "vcd"
 }
 
 func NodeName(cfg *config.MetaConfig, nodeGroupName string, index int) string {

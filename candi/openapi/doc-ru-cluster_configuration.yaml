@@ -30,7 +30,12 @@ apiVersions:
           Параметры облачного провайдера (если используется [clusterType](#clusterconfiguration-clustertype) `Cloud`).
         properties:
           provider:
-            description: Облачный провайдер.
+            description: |
+              Имя облачного провайдера.
+
+              Укажите от 2 до 63 символов. Допустимы латинские буквы, цифры и дефисы.
+              Имя должно начинаться с буквы и заканчиваться буквой или цифрой. Дефисы не могут идти подряд.
+              Пример имени — `Yandex`.
           prefix:
             x-doc-deprecated: true
             description: |

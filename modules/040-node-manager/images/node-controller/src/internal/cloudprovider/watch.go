@@ -23,7 +23,10 @@ import (
 	"maps"
 	"strings"
 
+	infrav1alpha1 "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -44,6 +47,56 @@ import (
 	"github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/register"
 )
+
+func InfraProviderChanged(e event.UpdateEvent) bool {
+	if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() ||
+		e.ObjectOld.GetAnnotations()[infrav1alpha1.AnnotationReleaseRevision] !=
+			e.ObjectNew.GetAnnotations()[infrav1alpha1.AnnotationReleaseRevision] {
+		return true
+	}
+
+	oldProvider, oldOK := e.ObjectOld.(*infrav1alpha1.InfraProvider)
+
+	newProvider, newOK := e.ObjectNew.(*infrav1alpha1.InfraProvider)
+	if !oldOK || !newOK {
+		return true
+	}
+
+	if oldProvider.Status.ObservedGeneration != newProvider.Status.ObservedGeneration ||
+		oldProvider.Status.ObservedParametersRV != newProvider.Status.ObservedParametersRV ||
+		oldProvider.Status.ObservedDependenciesDigest != newProvider.Status.ObservedDependenciesDigest {
+		return true
+	}
+
+	for _, condType := range []string{
+		infrav1alpha1.ConditionReady,
+		infrav1alpha1.ConditionAccepted,
+		infrav1alpha1.ConditionCAPIAccepted,
+		infrav1alpha1.ConditionMCMAccepted,
+	} {
+		if conditionGateChanged(
+			apimeta.FindStatusCondition(oldProvider.Status.Conditions, condType),
+			apimeta.FindStatusCondition(newProvider.Status.Conditions, condType),
+		) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func conditionGateChanged(oldCond, newCond *metav1.Condition) bool {
+	if oldCond == nil && newCond == nil {
+		return false
+	}
+	if oldCond == nil || newCond == nil {
+		return true
+	}
+
+	return oldCond.Status != newCond.Status ||
+		oldCond.Reason != newCond.Reason ||
+		oldCond.ObservedGeneration != newCond.ObservedGeneration
+}
 
 // IsRegistrationSecret reports whether an object is a registration Secret: right namespace, name
 // prefix and label. Every watch resolves a registration through it. GetCatalog does not: it lists by
@@ -80,11 +133,22 @@ func IsTemplateSecret(object client.Object) bool {
 			(strings.HasSuffix(name, "-capi") || strings.HasSuffix(name, "-mcm")))
 }
 
+// IsLegacyBootstrapSecret reports whether a Secret carries legacy provider bootstrap-networks
+// templates in kube-system (label cloud-provider.deckhouse.io/bashible=bootstrap).
+func IsLegacyBootstrapSecret(object client.Object) bool {
+	if object.GetNamespace() != common.KubeSystemNamespace {
+		return false
+	}
+	lbls := object.GetLabels()
+	return lbls["cloud-provider.deckhouse.io/bashible"] == "bootstrap" &&
+		lbls["cloud-provider.deckhouse.io/name"] != ""
+}
+
 // IsInputSecret reports whether a Secret can change provider template rendering, registrations
 // included. Every registration counts, not just the one under the bare prefix: a provider
 // registers under a name of its own, and its NodeGroups render from it.
 func IsInputSecret(object client.Object) bool {
-	return IsRegistrationSecret(object) || IsTemplateSecret(object)
+	return IsRegistrationSecret(object) || IsTemplateSecret(object) || IsLegacyBootstrapSecret(object)
 }
 
 // RegistrationSecretPredicate filters a watch down to the registration Secrets.

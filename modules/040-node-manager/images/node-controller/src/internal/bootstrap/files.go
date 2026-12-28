@@ -19,6 +19,7 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path"
 	"strings"
 
@@ -68,6 +69,21 @@ func (f *Files) Get(p string) string {
 
 func (f *Files) Binary(name string) []byte {
 	return f.binary[name]
+}
+
+func (f *Files) WithProviderBootstrapNetworks(provider, content string) *Files {
+	if provider == "" {
+		return f
+	}
+
+	text := maps.Clone(f.text)
+	if text == nil {
+		text = make(map[string]string, 1)
+	}
+
+	text["bootstrap-networks-"+provider+".sh.tpl"] = content
+
+	return &Files{text: text, binary: f.binary}
 }
 
 // templateKey maps a candi path to the flat ConfigMap key. A provider network

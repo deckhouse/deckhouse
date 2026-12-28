@@ -133,8 +133,10 @@ func calculateNodeGroupEngine(input *go_hook.HookInput, nodeGroup NodeGroupCrdIn
 }
 
 func defaultCloudEphemeralNodeGroupEngineForNewNodeGroups(input *go_hook.HookInput, useMCM bool) ngv1.NodeGroupEngine {
-	hasMCM := valueExistsAndNotEmpty(input, "nodeManager.internal.cloudProvider.machineClassKind")
-	hasCAPI := valueExistsAndNotEmpty(input, "nodeManager.internal.cloudProvider.capiClusterKind")
+	hasMCM := input.Values.Get("nodeManager.internal.mcmEnabled").Bool() ||
+		valueExistsAndNotEmpty(input, "nodeManager.internal.cloudProvider.machineClassKind")
+	hasCAPI := input.Values.Get("nodeManager.internal.capiEnabled").Bool() ||
+		valueExistsAndNotEmpty(input, "nodeManager.internal.cloudProvider.capiClusterKind")
 
 	switch {
 	case hasMCM && hasCAPI:

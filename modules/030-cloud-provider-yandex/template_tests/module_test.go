@@ -25,15 +25,23 @@ User-stories:
 package template_tests
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"text/template"
 
+	"github.com/Masterminds/sprig/v3"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
+	"sigs.k8s.io/yaml"
+
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/normalize"
 
 	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
@@ -1608,4 +1616,332 @@ shouldAssignPublicIPAddress: false
 		})
 	})
 
+	Context("InfraProvider dual-publish", func() {
+		const releaseRevisionAnnotation = `infra-provider\.deckhouse\.io/release-revision`
+
+		Context("when the core supports InfraProvider", func() {
+			BeforeEach(func() {
+				f.ValuesSet("global.discovery.apiVersions", []string{"deckhouse.io/v1alpha1/InfraProvider"})
+				f.HelmRender()
+			})
+
+			It("publishes one release and preserves the legacy Secrets", func() {
+				Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+				provider := f.KubernetesGlobalResource("InfraProvider", "yandex")
+				Expect(provider.Exists()).To(BeTrue())
+				Expect(provider.Field(`metadata.annotations.helm\.sh/resource-policy`).String()).To(Equal("keep"))
+				revision := provider.Field("metadata.annotations." + releaseRevisionAnnotation).String()
+				Expect(revision).NotTo(BeEmpty())
+				Expect(provider.Field("spec.cluster.terraform.namespace").String()).To(Equal("yandex-cloud"))
+				Expect(provider.Field("spec.cluster.terraform.versions.0.version").String()).To(Equal("0.174.0"))
+
+				for _, name := range []string{
+					"d8-cloud-provider-yandex-parameters",
+					"d8-cloud-provider-yandex-capi",
+					"d8-cloud-provider-yandex-mcm",
+				} {
+					secret := f.KubernetesResource("Secret", moduleNamespace, name)
+					Expect(secret.Exists()).To(BeTrue(), name)
+					Expect(secret.Field("metadata.annotations."+releaseRevisionAnnotation).String()).To(Equal(revision), name)
+				}
+
+				legacyRegistration := f.KubernetesResource("Secret", "kube-system", "d8-node-manager-cloud-provider")
+				Expect(legacyRegistration.Exists()).To(BeTrue())
+				Expect(legacyRegistration.Field(`metadata.annotations.infra-provider\.deckhouse\.io/dual-publish`).String()).To(Equal("true"))
+				Expect(f.KubernetesResource("Secret", "kube-system", "d8-cloud-provider-yandex-capi").Exists()).To(BeTrue())
+				Expect(f.KubernetesResource("Secret", "kube-system", "d8-cloud-provider-yandex-mcm").Exists()).To(BeTrue())
+			})
+
+			It("publishes parameters and byte-identical MCM checksums", func() {
+				Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+				parameters := f.KubernetesResource("Secret", moduleNamespace, "d8-cloud-provider-yandex-parameters")
+				for _, key := range []string{`parameters\.yaml`, `zones\.yaml`, "region", "configSource", "sshPublicKey", `mcmParams\.yaml`} {
+					Expect(parameters.Field("data."+key).Exists()).To(BeTrue(), key)
+				}
+
+				Expect(parameters.Field("data.capiClusterName").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte("yandex"))))
+
+				configSource, err := base64.StdEncoding.DecodeString(parameters.Field("data.configSource").String())
+				Expect(err).ShouldNot(HaveOccurred())
+				Expect(string(configSource)).To(Equal("clusterConfiguration"))
+
+				mcmParams, err := base64.StdEncoding.DecodeString(parameters.Field(`data.mcmParams\.yaml`).String())
+				Expect(err).ShouldNot(HaveOccurred())
+				Expect(string(mcmParams)).To(MatchYAML("machineSafetyOrphanVMsPeriod: 30s"))
+
+				legacyMCM := f.KubernetesResource("Secret", "kube-system", "d8-cloud-provider-yandex-mcm")
+				providerMCM := f.KubernetesResource("Secret", moduleNamespace, "d8-cloud-provider-yandex-mcm")
+				Expect(providerMCM.Field(`data.machine-class\.checksum`).String()).To(Equal(legacyMCM.Field(`data.machine-class\.checksum`).String()))
+
+				machineClass, err := base64.StdEncoding.DecodeString(providerMCM.Field(`data.machine-class\.yaml`).String())
+				Expect(err).ShouldNot(HaveOccurred())
+				Expect(string(machineClass)).To(ContainSubstring(".provider"))
+				Expect(string(machineClass)).NotTo(ContainSubstring(".Values.nodeManager.internal.cloudProvider.yandex"))
+
+				config, err := base64.StdEncoding.DecodeString(providerMCM.Field(`data.config-for-machine-controller-manager\.yaml`).String())
+				Expect(err).ShouldNot(HaveOccurred())
+				Expect(string(config)).To(ContainSubstring(".provider"))
+				Expect(string(config)).NotTo(ContainSubstring(".Values.nodeManager.internal.cloudProvider.yandex"))
+			})
+
+			It("grants local Secret reads and the aggregated provider permissions", func() {
+				Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+				role := f.KubernetesResource("Role", moduleNamespace, "d8:cloud-provider-yandex:node-controller")
+				Expect(role.Exists()).To(BeTrue())
+				Expect(role.Field("rules").String()).To(MatchYAML(`
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames:
+  - d8-cloud-provider-yandex-parameters
+  - d8-cloud-provider-yandex-capi
+  - d8-cloud-provider-yandex-mcm
+  - d8-cloud-provider-yandex-bashible
+  verbs: ["get"]
+`))
+
+				binding := f.KubernetesResource("RoleBinding", moduleNamespace, "d8:cloud-provider-yandex:node-controller")
+				Expect(binding.Field("subjects").String()).To(MatchYAML(`
+- kind: ServiceAccount
+  name: node-controller
+  namespace: d8-cloud-instance-manager
+`))
+
+				instanceClassRole := f.KubernetesGlobalResource("ClusterRole", "d8:cloud-provider-yandex:infra-provider-instance-class")
+				Expect(instanceClassRole.Exists()).To(BeTrue())
+
+				for _, label := range []string{
+					`terraform-manager\.deckhouse\.io/aggregate-to-terraform-auto-converger`,
+					`terraform-manager\.deckhouse\.io/aggregate-to-terraform-state-exporter`,
+					`node-manager\.deckhouse\.io/aggregate-to-node-controller`,
+					`node-manager\.deckhouse\.io/aggregate-to-cluster-autoscaler`,
+				} {
+					Expect(instanceClassRole.Field("metadata.labels."+label).String()).To(Equal("true"), label)
+				}
+
+				Expect(instanceClassRole.Field("rules").String()).To(MatchYAML(`
+- apiGroups: ["deckhouse.io"]
+  resources: ["yandexinstanceclasses"]
+  verbs: ["get", "list", "watch"]
+`))
+
+				capiRole := f.KubernetesGlobalResource("ClusterRole", "d8:cloud-provider-yandex:infra-provider-capi-controller-manager")
+				Expect(capiRole.Field(`metadata.labels.node-manager\.deckhouse\.io/aggregate-to-capi-controller-manager`).String()).To(Equal("true"))
+
+				autoscalerRole := f.KubernetesGlobalResource("ClusterRole", "d8:cloud-provider-yandex:infra-provider-cluster-autoscaler")
+				Expect(autoscalerRole.Field(`metadata.labels.node-manager\.deckhouse\.io/aggregate-to-cluster-autoscaler-namespaced`).String()).To(Equal("true"))
+				Expect(autoscalerRole.Field("rules").String()).To(ContainSubstring("yandexmachineclasses"))
+				Expect(autoscalerRole.Field("rules").String()).To(ContainSubstring("yandexmachinetemplates"))
+			})
+		})
+
+		Context("with migrated ModuleConfig values", func() {
+			BeforeEach(func() {
+				f.ValuesSet("global.discovery.apiVersions", []string{"deckhouse.io/v1alpha1/InfraProvider"})
+				f.ValuesSet("cloudProviderYandex.internal.configSource", "moduleConfig")
+				f.HelmRender()
+			})
+
+			It("publishes the migrated source", func() {
+				Expect(f.RenderError).ShouldNot(HaveOccurred())
+				parameters := f.KubernetesResource("Secret", moduleNamespace, "d8-cloud-provider-yandex-parameters")
+				configSource, err := base64.StdEncoding.DecodeString(parameters.Field("data.configSource").String())
+				Expect(err).ShouldNot(HaveOccurred())
+				Expect(string(configSource)).To(Equal("moduleConfig"))
+			})
+		})
+
+		Context("when the core does not support InfraProvider", func() {
+			BeforeEach(func() {
+				f.ValuesSet("global.discovery.apiVersions", []string{})
+				f.HelmRender()
+			})
+
+			It("keeps only the legacy publication", func() {
+				Expect(f.RenderError).ShouldNot(HaveOccurred())
+				Expect(f.KubernetesGlobalResource("InfraProvider", "yandex").Exists()).To(BeFalse())
+
+				for _, name := range []string{
+					"d8-cloud-provider-yandex-parameters",
+					"d8-cloud-provider-yandex-capi",
+					"d8-cloud-provider-yandex-mcm",
+				} {
+					Expect(f.KubernetesResource("Secret", moduleNamespace, name).Exists()).To(BeFalse(), name)
+				}
+
+				Expect(f.KubernetesResource("Secret", "kube-system", "d8-node-manager-cloud-provider").Exists()).To(BeTrue())
+				Expect(f.KubernetesResource("Secret", "kube-system", "d8-cloud-provider-yandex-capi").Exists()).To(BeTrue())
+				Expect(f.KubernetesResource("Secret", "kube-system", "d8-cloud-provider-yandex-mcm").Exists()).To(BeTrue())
+			})
+		})
+	})
 })
+
+func TestMCMProviderTemplateParity(t *testing.T) {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve test filename")
+	}
+
+	mcmDir := filepath.Join(filepath.Dir(filename), "..", "cloud-instance-manager")
+	providerParameters := map[string]any{
+		"region":                      "myreg",
+		"folderID":                    "my-folder",
+		"serviceAccountJSON":          `{"id":"test"}`,
+		"sshKey":                      "ssh-rsa AAAA",
+		"nodeNetworkCIDR":             "10.100.0.0/21",
+		"shouldAssignPublicIPAddress": false,
+		"zoneToSubnetIdMap":           map[string]any{"zonea": "subnet-a"},
+		"labels":                      map[string]any{"environment": "production"},
+		"instanceClassDefaults":       map[string]any{"imageID": "fallback-image"},
+	}
+	nodeGroup := map[string]any{
+		"name": "worker",
+		"instanceClass": map[string]any{
+			"platformID":        "standard-v3",
+			"cores":             2,
+			"coreFraction":      50,
+			"memory":            4096,
+			"gpus":              1,
+			"diskType":          "network-ssd",
+			"diskSizeGB":        100.0,
+			"imageID":           "worker-image",
+			"additionalSubnets": []any{"subnet-b"},
+			"preemptible":       true,
+			"additionalLabels":  map[string]any{"role": "worker"},
+			"networkType":       "SoftwareAccelerated",
+		},
+		"manualRolloutID": "rollout-7",
+	}
+	legacyContext := map[string]any{
+		"nodeGroup": nodeGroup,
+		"zoneName":  "zonea",
+		"Values": map[string]any{
+			"global": map[string]any{"discovery": map[string]any{"clusterUUID": "cluster-uuid"}},
+			"nodeManager": map[string]any{"internal": map[string]any{"cloudProvider": map[string]any{
+				"yandex": providerParameters,
+			}}},
+		},
+	}
+	providerContext := map[string]any{
+		"nodeGroup": nodeGroup,
+		"zoneName":  "zonea",
+		"provider":  providerParameters,
+		"Values": map[string]any{
+			"global": map[string]any{"discovery": map[string]any{"clusterUUID": "cluster-uuid"}},
+		},
+	}
+
+	for _, name := range []string{
+		"machine-class.yaml",
+		"machine-class.checksum",
+		"config-for-machine-controller-manager.yaml",
+	} {
+		t.Run(name, func(t *testing.T) {
+			legacyTemplate, err := os.ReadFile(filepath.Join(mcmDir, name))
+			if err != nil {
+				t.Fatalf("read legacy template: %v", err)
+			}
+
+			providerTemplate, err := os.ReadFile(filepath.Join(mcmDir, "provider", name))
+			if err != nil {
+				t.Fatalf("read provider template: %v", err)
+			}
+
+			legacyOutput := renderMCMTemplate(t, name, legacyTemplate, legacyContext)
+			providerOutput := renderMCMTemplate(t, name, providerTemplate, providerContext)
+
+			if !bytes.Equal(providerOutput, legacyOutput) {
+				t.Fatalf("provider output differs\nlegacy:\n%s\nprovider:\n%s", legacyOutput, providerOutput)
+			}
+
+			g := NewWithT(t)
+
+			switch name {
+			case "machine-class.yaml":
+				var object struct {
+					Kind string `json:"kind"`
+				}
+				g.Expect(yaml.Unmarshal(providerOutput, &object)).To(Succeed())
+				g.Expect(object.Kind).To(Equal("YandexMachineClass"))
+			case "machine-class.checksum":
+				g.Expect(strings.TrimSpace(string(providerOutput))).To(MatchRegexp("^[0-9a-f]{64}$"))
+			case "config-for-machine-controller-manager.yaml":
+				g.Expect(string(providerOutput)).To(ContainSubstring("folderID: bXktZm9sZGVy"))
+			}
+		})
+	}
+}
+
+func renderMCMTemplate(t *testing.T, name string, source []byte, context map[string]any) []byte {
+	t.Helper()
+
+	functions := sprig.TxtFuncMap()
+	delete(functions, "env")
+	delete(functions, "expandenv")
+	functions["toYaml"] = func(value any) string {
+		data, err := yaml.Marshal(value)
+		if err != nil {
+			return ""
+		}
+
+		return strings.TrimSuffix(string(data), "\n")
+	}
+	functions["include"] = func(name string, _ any) (string, error) {
+		if name != "helm_lib_module_labels" {
+			return "", fmt.Errorf("unsupported include %q", name)
+		}
+
+		data, err := yaml.Marshal(map[string]any{"labels": map[string]string{
+			"heritage": "deckhouse",
+			"module":   "node-manager",
+		}})
+		if err != nil {
+			return "", err
+		}
+
+		return strings.TrimSuffix(string(data), "\n"), nil
+	}
+
+	tmpl, err := template.New(name).Funcs(functions).Parse(string(source))
+	if err != nil {
+		t.Fatalf("parse %s: %v", name, err)
+	}
+
+	var output bytes.Buffer
+	if err := tmpl.Execute(&output, context); err != nil {
+		t.Fatalf("render %s: %v", name, err)
+	}
+
+	return output.Bytes()
+}
+
+func TestProviderYAML(t *testing.T) {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("resolve test filename")
+	}
+
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(filename), "..", "candi", "provider.yaml"))
+	if err != nil {
+		t.Fatalf("read provider.yaml: %v", err)
+	}
+
+	provider, err := normalize.ParseAndNormalize(raw)
+	if err != nil {
+		t.Fatalf("ParseAndNormalize() error = %v", err)
+	}
+
+	g := NewWithT(t)
+	g.Expect(provider.Name).To(Equal("yandex"))
+	g.Expect(provider.Spec.Cluster.Terraform.Namespace).To(Equal("yandex-cloud"))
+	g.Expect(provider.Spec.Cluster.Terraform.Type).To(Equal("yandex"))
+	g.Expect(provider.Spec.Cluster.Terraform.Versions).To(HaveLen(1))
+	g.Expect(provider.Spec.Cluster.Terraform.Versions[0].Version).To(Equal("0.174.0"))
+	g.Expect(provider.Spec.Cluster.VMResources).To(HaveLen(1))
+	g.Expect(provider.Spec.Cluster.VMResources[0].Type).To(Equal("yandex_compute_instance"))
+	g.Expect(provider.Spec.Machines.ParametersRef.Namespace).To(Equal(moduleNamespace))
+	g.Expect(provider.Spec.Machines.ParametersRef.Name).To(Equal("d8-cloud-provider-yandex-parameters"))
+}

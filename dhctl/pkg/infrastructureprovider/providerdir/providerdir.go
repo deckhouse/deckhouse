@@ -38,7 +38,7 @@ func ValidatorPath(bundleDir string) string {
 // SchemaPath returns the ClusterConfiguration schema inside an unpacked bundle.
 // A bundle without it carries nothing dhctl can validate against.
 func SchemaPath(dir string) string {
-	return filepath.Join(dir, "openapi", "cluster_configuration.yaml")
+	return filepath.Join(CandiRoot(dir), "openapi", "cluster_configuration.yaml")
 }
 
 // DigestFromDir reads the digest out of a DigestDir name. Empty for any

@@ -4,6 +4,7 @@ go 1.26.4
 
 require (
 	fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl v0.24.1
+	fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider v0.4.0
 	github.com/Masterminds/semver/v3 v3.4.0
 	github.com/Masterminds/sprig/v3 v3.3.0
 	github.com/benjamintf1/unmarshalledmatchers v0.0.0-20190408201839-bb1c1f34eaea

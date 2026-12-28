@@ -20,6 +20,7 @@ import (
 	"context"
 	"time"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
 	"github.com/pkg/errors"
@@ -40,6 +41,7 @@ const (
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	OnBeforeHelm: &go_hook.OrderedConfig{Order: 100},
 	Queue:        "/modules/node-manager",
+	Kubernetes:   []go_hook.KubernetesConfig{infraProviderBinding()},
 	Schedule: []go_hook.ScheduleConfig{
 		{
 			Name:    "capi_kubeconfig_secret",
@@ -48,29 +50,38 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	},
 }, dependency.WithExternalDependencies(handleCreateCAPIStaticKubeconfig))
 
-func handleCreateCAPIStaticKubeconfig(_ context.Context, input *go_hook.HookInput, dc dependency.Container) error {
-	capiEnabledRaw := input.Values.Get("nodeManager.internal.capiControllerManagerEnabled")
-
-	if capiEnabledRaw.Exists() && capiEnabledRaw.Bool() {
-		capiClusterName := input.Values.Get("nodeManager.internal.cloudProvider.capiClusterName").String()
-		if capiClusterName != "" {
-			err := generateKubeconfigSecret(input, dc, capiClusterName)
-			if err != nil {
-				return err
-			}
-		}
+func handleCreateCAPIStaticKubeconfig(ctx context.Context, input *go_hook.HookInput, dc dependency.Container) error {
+	provider, err := readInfraProvider(input)
+	if err != nil {
+		return err
 	}
 
-	capsEnabledRaw := input.Values.Get("nodeManager.internal.capsControllerManagerEnabled")
-
-	if capsEnabledRaw.Exists() && capsEnabledRaw.Bool() {
-		err := generateKubeconfigSecret(input, dc, clusterAPIStaticClusterName)
-		if err != nil {
+	for _, cluster := range capiKubeconfigRequests(input, provider) {
+		if err := generateKubeconfigSecret(input, dc, cluster); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+func capiKubeconfigRequests(input *go_hook.HookInput, provider *v1alpha1.InfraProvider) []string {
+	requests := []string{}
+	state := infraProviderState(provider)
+	capiEnabled := input.Values.Get("nodeManager.internal.capiControllerManagerEnabled")
+
+	capiClusterName := input.Values.Get("nodeManager.internal.cloudProvider.capiClusterName").String()
+	if state != infraProviderUnknown && state != infraProviderRejected &&
+		capiEnabled.Exists() && capiEnabled.Bool() && capiClusterName != "" {
+		requests = append(requests, capiClusterName)
+	}
+
+	capsEnabled := input.Values.Get("nodeManager.internal.capsControllerManagerEnabled")
+	if capsEnabled.Exists() && capsEnabled.Bool() {
+		requests = append(requests, clusterAPIStaticClusterName)
+	}
+
+	return requests
 }
 
 func generateKubeconfigSecret(input *go_hook.HookInput, dc dependency.Container, cluster string) error {

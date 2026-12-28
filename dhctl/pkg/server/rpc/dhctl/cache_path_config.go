@@ -15,10 +15,13 @@
 package dhctl
 
 import (
+	"context"
 	"strings"
 
 	"sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/input"
 )
 
@@ -28,6 +31,19 @@ import (
 // has no provider bundle to validate them.
 func cachePathConfig(resources string, configs ...string) string {
 	return input.CombineYAMLs(append(configs, globalModuleConfig(resources))...)
+}
+
+func parseCachePathConfig(ctx context.Context, data string, globalOptions *options.GlobalOptions, commanderMode bool) (*config.MetaConfig, error) {
+	return config.ParseConfigFromData(
+		ctx,
+		data,
+		config.DummyValidatorProvider(),
+		globalOptions,
+		config.ValidateOptionCommanderMode(commanderMode),
+		config.ValidateOptionStrictUnmarshal(commanderMode),
+		config.ValidateOptionValidateExtensions(commanderMode),
+		config.ValidateOptionDeferProviderValidation(true),
+	)
 }
 
 func globalModuleConfig(resources string) string {

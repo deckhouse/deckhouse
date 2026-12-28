@@ -37,7 +37,12 @@ import (
 	ycsettingsv2 "github.com/deckhouse/deckhouse/modules/030-cloud-provider-yandex/hooks/internal/api/settings/v2"
 )
 
-const discoveryDataValuesPath = "cloudProviderYandex.internal.providerDiscoveryData"
+const (
+	discoveryDataValuesPath          = "cloudProviderYandex.internal.providerDiscoveryData"
+	configSourceValuesPath           = "cloudProviderYandex.internal.configSource"
+	configSourceClusterConfiguration = "clusterConfiguration"
+	configSourceModuleConfig         = "moduleConfig"
+)
 
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	OnBeforeHelm: &go_hook.OrderedConfig{Order: 20},
@@ -129,13 +134,20 @@ func handleYandexClusterConfiguration(_ context.Context, input *go_hook.HookInpu
 		return err
 	}
 
+	input.Values.Set(configSourceValuesPath, configSourceClusterConfiguration)
+
 	if !pccPresent || pccResult.ProviderClusterConfig == nil {
 		// The legacy PCC is gone. Once credentials live in the cluster, the new model is the only
 		// source of truth and the migration artifacts have to go: while d8-module-is-migrating
 		// exists, ShouldSkipNewModelValidation keeps new-model validation switched off.
 		// Without credentials the cluster is not migrated yet, so the artifacts stay.
-		if hasCredentialSecrets(input) && internal.HasMigratedModuleConfig(input) {
+		hasMigratedModuleConfig := internal.HasMigratedModuleConfig(input)
+		if hasCredentialSecrets(input) && hasMigratedModuleConfig {
 			internal.DeleteMigrationArtifacts(input)
+		}
+
+		if hasMigratedModuleConfig {
+			input.Values.Set(configSourceValuesPath, configSourceModuleConfig)
 		}
 
 		input.Values.Set(discoveryDataValuesPath, discoveryData)
@@ -147,6 +159,7 @@ func handleYandexClusterConfiguration(_ context.Context, input *go_hook.HookInpu
 	if internal.IsMigrationResourcesApplied(input, pcc) {
 		// migration done: use MC v2 values
 		internal.DeleteMigrationArtifacts(input)
+		input.Values.Set(configSourceValuesPath, configSourceModuleConfig)
 		input.Values.Set(discoveryDataValuesPath, discoveryData)
 		return nil
 	}

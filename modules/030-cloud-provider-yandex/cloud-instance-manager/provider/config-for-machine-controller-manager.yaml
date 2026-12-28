@@ -1,0 +1,2 @@
+folderID: {{ .provider.folderID | b64enc }}
+serviceAccountJSON: {{ .provider.serviceAccountJSON | b64enc }}

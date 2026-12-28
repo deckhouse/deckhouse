@@ -150,6 +150,43 @@ func deletedSecret(obj interface{}) (*corev1.Secret, bool) {
 
 func (s *StepsStorage) cloudProviderStepsFor(provider string) (map[string][]byte, bool, error) {
 	s.m.RLock()
+	infraSecret, infraExists := s.infraProviderStepSecrets[provider]
+	s.m.RUnlock()
+
+	if infraExists {
+		if infraSecret.err != nil {
+			if infraSecret.retryable {
+				scripts, stillPresent, retryErr := s.retryInfraProviderStepsSecret(provider, infraSecret.namespace, infraSecret.name, infraSecret.seq)
+				if !stillPresent {
+					return s.legacyCloudProviderStepsFor(provider)
+				}
+				if retryErr != nil {
+					if legacyScripts, legacyFound, legacyErr := s.legacyCloudProviderStepsFor(provider); legacyFound || legacyErr != nil {
+						return legacyScripts, true, legacyErr
+					}
+					return nil, true, retryErr
+				}
+				if scripts != nil {
+					return scripts, true, nil
+				}
+			}
+
+			return nil, true, infraSecret.err
+		}
+
+		scripts := make(map[string][]byte, len(infraSecret.data))
+		for scriptName, content := range infraSecret.data {
+			scripts[scriptName] = append([]byte(nil), content...)
+		}
+
+		return scripts, true, nil
+	}
+
+	return s.legacyCloudProviderStepsFor(provider)
+}
+
+func (s *StepsStorage) legacyCloudProviderStepsFor(provider string) (map[string][]byte, bool, error) {
+	s.m.RLock()
 	defer s.m.RUnlock()
 
 	scripts := make(map[string][]byte)

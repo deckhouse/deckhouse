@@ -22,11 +22,13 @@ import (
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
+	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/modules/040-control-plane-manager/hooks"
 )
 
 func Test(t *testing.T) {
 	RegisterFailHandler(Fail)
+	Expect(config.NewSchemaStore(nil).UploadByPath("../../candi/openapi/cluster_configuration.yaml")).To(Succeed())
 	RunSpecs(t, "")
 }
 

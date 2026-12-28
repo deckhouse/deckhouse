@@ -18,10 +18,12 @@ package bootstrapsecrets
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	providercrd "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/crd"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -33,6 +35,7 @@ import (
 
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/bootstrap"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	nodecommon "github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/bashiblecontext"
 	"github.com/deckhouse/node-controller/internal/testenv"
@@ -84,14 +87,17 @@ var _ = BeforeSuite(func() {
 	scheme := k8sruntime.NewScheme()
 	Expect(clientgoscheme.AddToScheme(scheme)).To(Succeed())
 	Expect(deckhousev1.AddToScheme(scheme)).To(Succeed())
+	cloudprovider.AddInfraProviderToScheme(scheme)
 
 	By("bootstrapping the envtest environment with the NodeGroup CRD")
 	// The InstanceClass CRD is not decoration: a CAPI bootstrap Secret is written only for a
 	// group whose cloud checks passed, and check #2 resolves a class of the kind the provider
 	// registered. The kind is the envtest suite's own, so the image names no provider's file.
+	infraProviderCRD := filepath.Join(GinkgoT().TempDir(), "infraprovider.yaml")
+	Expect(os.WriteFile(infraProviderCRD, providercrd.YAML(), 0o600)).To(Succeed())
 	crds := slices.Concat(
 		testenv.CRDPaths(testenv.WithNodeGroupCRDFile()),
-		[]string{testenv.InstanceClassCRDPath()},
+		[]string{testenv.InstanceClassCRDPath(), infraProviderCRD},
 	)
 	var err error
 	testEnv, _, k8sClient, err = testenv.Start(scheme, crds...)

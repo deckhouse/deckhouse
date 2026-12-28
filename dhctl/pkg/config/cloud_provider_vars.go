@@ -18,18 +18,22 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/gob"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	otattribute "go.opentelemetry.io/otel/attribute"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	validatev1 "github.com/deckhouse/deckhouse/go_lib/dhctl-provider-protocol/api/validate/v1"
 
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/client"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/telemetry"
 )
@@ -58,6 +62,10 @@ var nodeGroupGVR = schema.GroupVersionResource{Group: "deckhouse.io", Version: "
 // credential Secrets from the cluster. Settings stays empty here and is filled
 // later by applyCloudProviderModuleSettings from the provider ModuleConfig.
 func CloudProviderVarsFromCluster(ctx context.Context, kubeCl *client.KubernetesClient, providerName string) (*validatev1.CloudProviderVars, error) {
+	return cloudProviderVarsFromCluster(ctx, kubeCl, providerName, nil)
+}
+
+func cloudProviderVarsFromCluster(ctx context.Context, kubeCl *client.KubernetesClient, providerName string, provider *v1alpha1.InfraProvider) (*validatev1.CloudProviderVars, error) {
 	ctx, span := telemetry.StartSpan(ctx, "CloudProviderVarsFromCluster")
 	defer span.End()
 
@@ -68,7 +76,7 @@ func CloudProviderVarsFromCluster(ctx context.Context, kubeCl *client.Kubernetes
 		return nil, err
 	}
 
-	instanceClasses, err := fetchInstanceClassesFromCluster(ctx, kubeCl, providerName)
+	instanceClasses, err := fetchInstanceClassesFromCluster(ctx, kubeCl, providerName, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +122,11 @@ func fetchCloudPermanentNodeGroupsFromCluster(ctx context.Context, kubeCl *clien
 // v1, newer external ones (DVP) under v1alpha1; v1 is probed first.
 var instanceClassAPIVersions = []string{"v1", "v1alpha1"}
 
-func fetchInstanceClassesFromCluster(ctx context.Context, kubeCl *client.KubernetesClient, providerName string) (map[string]map[string]interface{}, error) {
+func fetchInstanceClassesFromCluster(ctx context.Context, kubeCl *client.KubernetesClient, providerName string, provider *v1alpha1.InfraProvider) (map[string]map[string]any, error) {
+	if provider != nil {
+		return fetchDescriptorInstanceClasses(ctx, kubeCl, provider.Spec.Machines.InstanceClass)
+	}
+
 	if providerName == "" {
 		return nil, nil
 	}
@@ -124,19 +136,112 @@ func fetchInstanceClassesFromCluster(ctx context.Context, kubeCl *client.Kuberne
 		gvr := schema.GroupVersionResource{Group: "deckhouse.io", Version: version, Resource: resource}
 		list, err := kubeCl.Dynamic().Resource(gvr).List(ctx, metav1.ListOptions{})
 		if err == nil {
-			result := make(map[string]map[string]interface{}, len(list.Items))
-			for _, item := range list.Items {
-				if name := item.GetName(); name != "" {
-					result[name] = item.Object
-				}
-			}
-			return result, nil
+			return instanceClassObjects(list.Items), nil
 		}
 		if !apierrors.IsNotFound(err) && !apierrors.IsMethodNotSupported(err) {
 			return nil, fmt.Errorf("list instance classes for provider %s (version %s): %w", providerName, version, err)
 		}
 	}
 	return nil, nil
+}
+
+func fetchDescriptorInstanceClasses(ctx context.Context, kubeCl *client.KubernetesClient, class v1alpha1.InstanceClassSpec) (map[string]map[string]any, error) {
+	var lookupErr error
+
+	for _, apiVersion := range providerdir.InstanceClassAPIVersions(class.APIVersion) {
+		class.APIVersion = apiVersion
+
+		classes, err := listExactInstanceClasses(ctx, kubeCl, class)
+		if err == nil {
+			return classes, nil
+		}
+
+		lookupErr = errors.Join(lookupErr, err)
+		if !errors.Is(err, errInstanceClassKindNotDiscovered) && !apierrors.IsNotFound(err) {
+			break
+		}
+	}
+
+	return nil, lookupErr
+}
+
+func listExactInstanceClasses(ctx context.Context, kubeCl *client.KubernetesClient, class v1alpha1.InstanceClassSpec) (map[string]map[string]any, error) {
+	gvr, err := exactInstanceClassGVR(kubeCl, class)
+	if err != nil {
+		return nil, err
+	}
+
+	list, err := kubeCl.Dynamic().Resource(gvr).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list InstanceClass %s, Kind=%s: %w", class.APIVersion, class.Kind, err)
+	}
+
+	return instanceClassObjects(list.Items), nil
+}
+
+var errInstanceClassKindNotDiscovered = errors.New("discovery has no resource with exact Kind")
+
+func exactInstanceClassGVR(kubeCl *client.KubernetesClient, class v1alpha1.InstanceClassSpec) (schema.GroupVersionResource, error) {
+	expectedGV, err := schema.ParseGroupVersion(class.APIVersion)
+	if err != nil {
+		return schema.GroupVersionResource{}, fmt.Errorf("parse InstanceClass apiVersion %q: %w", class.APIVersion, err)
+	}
+
+	for attempt := range 2 {
+		if attempt > 0 {
+			kubeCl.InvalidateDiscoveryCache()
+		}
+
+		gvr, found, err := discoverExactInstanceClassGVR(kubeCl, class, expectedGV)
+		if err != nil {
+			return schema.GroupVersionResource{}, err
+		}
+
+		if found {
+			return gvr, nil
+		}
+	}
+
+	return schema.GroupVersionResource{}, fmt.Errorf("%w %q in apiVersion %q", errInstanceClassKindNotDiscovered, class.Kind, class.APIVersion)
+}
+
+func discoverExactInstanceClassGVR(kubeCl *client.KubernetesClient, class v1alpha1.InstanceClassSpec, expectedGV schema.GroupVersion) (schema.GroupVersionResource, bool, error) {
+	resourceLists, err := kubeCl.APIResourceList(class.APIVersion)
+	if err != nil {
+		return schema.GroupVersionResource{}, false, fmt.Errorf("discover exact Kind %q in apiVersion %q: %w", class.Kind, class.APIVersion, err)
+	}
+
+	for _, list := range resourceLists {
+		listedGV, err := schema.ParseGroupVersion(list.GroupVersion)
+		if err != nil {
+			return schema.GroupVersionResource{}, false, fmt.Errorf("parse discovered groupVersion %q: %w", list.GroupVersion, err)
+		}
+
+		if listedGV != expectedGV {
+			continue
+		}
+
+		for _, resource := range list.APIResources {
+			if resource.Kind != class.Kind || strings.Contains(resource.Name, "/") {
+				continue
+			}
+
+			return schema.GroupVersionResource{Group: expectedGV.Group, Version: expectedGV.Version, Resource: resource.Name}, true, nil
+		}
+	}
+
+	return schema.GroupVersionResource{}, false, nil
+}
+
+func instanceClassObjects(items []unstructured.Unstructured) map[string]map[string]any {
+	result := make(map[string]map[string]any, len(items))
+	for _, item := range items {
+		if name := item.GetName(); name != "" {
+			result[name] = item.Object
+		}
+	}
+
+	return result
 }
 
 // fetchCredentialSecretsFromCluster lists credential Secrets from the

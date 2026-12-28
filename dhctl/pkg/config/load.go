@@ -44,15 +44,23 @@ import (
 
 // SchemaStore is safe for concurrent use: provider schemas can be loaded with
 // LoadProviderDir while other goroutines validate. mu guards cache,
-// moduleConfigsCache, modulesCache, providerDigests and providerIndexes.
+// moduleConfigsCache, modulesCache, providerDigests, providerIndexes and providerBundles.
 type SchemaStore struct {
 	mu                 sync.RWMutex
+	candiDir           string
 	cache              map[SchemaIndex]*spec.Schema
 	moduleConfigsCache map[string]*spec.Schema
 	modulesCache       map[string]struct{}
 	conversionsStore   *conversion.ConversionsStore
 	providerDigests    map[string]string
 	providerIndexes    map[string][]SchemaIndex
+	providerBundles    map[string]*providerBundleSchemaCache
+}
+
+type providerBundleSchemaCache struct {
+	provider string
+	digest   string
+	schemas  map[SchemaIndex]*spec.Schema
 }
 
 var (
@@ -61,17 +69,20 @@ var (
 )
 
 type validateOptions struct {
-	omitDocInError       bool
-	commanderMode        bool
-	strictUnmarshal      bool
-	validateExtensions   bool
-	requiredSSHHost      bool
-	collectAllErrors     bool
-	skipSchemaValidation bool
-	operation            string
-	downloadRootDir      string
-	providerBundleDir    string
-	clusterModuleConfigs []*ModuleConfig
+	omitDocInError          bool
+	commanderMode           bool
+	strictUnmarshal         bool
+	validateExtensions      bool
+	requiredSSHHost         bool
+	collectAllErrors        bool
+	skipSchemaValidation    bool
+	deferProviderValidation bool
+	operation               string
+	downloadRootDir         string
+	providerBundleDir       string
+	providerBundleDirSet    bool
+	allowOfflineBundle      bool
+	clusterModuleConfigs    []*ModuleConfig
 }
 
 type ValidateOption func(o *validateOptions)
@@ -145,6 +156,19 @@ func ValidateOptionDownloadRootDir(dir string) ValidateOption {
 func ValidateOptionProviderBundleDir(dir string) ValidateOption {
 	return func(o *validateOptions) {
 		o.providerBundleDir = dir
+		o.providerBundleDirSet = true
+	}
+}
+
+func ValidateOptionAllowOfflineBundle(v bool) ValidateOption {
+	return func(o *validateOptions) {
+		o.allowOfflineBundle = v
+	}
+}
+
+func ValidateOptionDeferProviderValidation(v bool) ValidateOption {
+	return func(o *validateOptions) {
+		o.deferProviderValidation = v
 	}
 }
 
@@ -187,6 +211,10 @@ func NewSchemaStoreFromPaths(globalOptions *options.GlobalOptions, opts NewSchem
 	return newSchemaStore(globalOptions, schemaStorePaths(globalOptions, opts.Paths...))
 }
 
+func NewIsolatedSchemaStore(globalOptions *options.GlobalOptions, paths ...string) *SchemaStore {
+	return newSchemaStore(globalOptions, schemaStorePaths(globalOptions, paths...))
+}
+
 func newOnceSchemaStore(globalOptions *options.GlobalOptions, schemasDir []string) *SchemaStore {
 	once.Do(func() {
 		store = newSchemaStore(globalOptions, schemasDir)
@@ -195,12 +223,18 @@ func newOnceSchemaStore(globalOptions *options.GlobalOptions, schemasDir []strin
 }
 
 func newSchemaStore(globalOptions *options.GlobalOptions, schemasDir []string) *SchemaStore {
+	candiDir := options.DefaultCandiDir
+	if globalOptions != nil && globalOptions.CandiDir != "" {
+		candiDir = globalOptions.CandiDir
+	}
 	st := &SchemaStore{
+		candiDir:           candiDir,
 		cache:              make(map[SchemaIndex]*spec.Schema),
 		moduleConfigsCache: make(map[string]*spec.Schema),
 		modulesCache:       make(map[string]struct{}),
 		providerDigests:    make(map[string]string),
 		providerIndexes:    make(map[string][]SchemaIndex),
+		providerBundles:    make(map[string]*providerBundleSchemaCache),
 	}
 
 	st.conversionsStore = conversion.NewConversionsStore()
@@ -325,6 +359,26 @@ func (s *SchemaStore) Get(index *SchemaIndex) *spec.Schema {
 	return s.cache[*index]
 }
 
+func (s *SchemaStore) getSchema(index *SchemaIndex, providerBundleDir string) *spec.Schema {
+	if providerBundleDir != "" {
+		s.mu.RLock()
+		bundle := s.providerBundles[filepath.Clean(providerBundleDir)]
+
+		var schema *spec.Schema
+		if bundle != nil {
+			schema = bundle.schemas[*index]
+		}
+
+		s.mu.RUnlock()
+
+		if schema != nil {
+			return schema
+		}
+	}
+
+	return s.Get(index)
+}
+
 func (s *SchemaStore) HasSchemaForModuleConfig(name string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -373,11 +427,11 @@ func (s *SchemaStore) Validate(ctx context.Context, doc *[]byte, opts ...Validat
 }
 
 // v1alpha1 was changed to v1 in-place. To keep the backward compatibility we check old and new schemas
-func (s *SchemaStore) getV1alpha1CompatibilitySchema(index *SchemaIndex) *spec.Schema {
-	schema := s.Get(index)
+func (s *SchemaStore) getV1alpha1CompatibilitySchema(index *SchemaIndex, providerBundleDir string) *spec.Schema {
+	schema := s.getSchema(index, providerBundleDir)
 	if schema == nil && index.Version == "deckhouse.io/v1alpha1" {
 		index.Version = "deckhouse.io/v1"
-		return s.Get(index)
+		return s.getSchema(index, providerBundleDir)
 	}
 
 	return schema
@@ -461,7 +515,7 @@ func (s *SchemaStore) ValidateWithIndex(ctx context.Context, index *SchemaIndex,
 			return fmt.Errorf("Setting up validation for module config failed: %v", err)
 		}
 	} else {
-		schema = s.getV1alpha1CompatibilitySchema(index)
+		schema = s.getV1alpha1CompatibilitySchema(index, options.providerBundleDir)
 	}
 
 	if schema == nil {
@@ -480,6 +534,22 @@ func (s *SchemaStore) ValidateWithIndex(ctx context.Context, index *SchemaIndex,
 			return fmt.Errorf("%q document validation failed: %w", index.String(), err)
 		}
 		return fmt.Errorf("Document validation failed:\n---\n%s\n\n%w", string(*doc), err)
+	}
+
+	if index.Kind == ClusterConfigurationKind && !options.deferProviderValidation {
+		var clusterConfig ClusterConfig
+		if err := yaml.Unmarshal(docForValidate, &clusterConfig); err != nil {
+			return fmt.Errorf("unmarshal cluster configuration provider: %w", err)
+		}
+
+		bundleDir := options.providerBundleDir
+		if bundleDir == "" && clusterConfig.Cloud.Provider != "" {
+			bundleDir = filepath.Join(s.candiDir, "cloud-providers", strings.ToLower(clusterConfig.Cloud.Provider))
+		}
+
+		if err := ValidateProviderDescriptor(clusterConfig.Cloud.Provider, bundleDir); err != nil {
+			return err
+		}
 	}
 
 	*doc = docForValidate
@@ -557,17 +627,21 @@ var schemaFileNames = map[string]struct{}{
 	"ssh_host_configuration.yaml":        {},
 }
 
-// ProviderSchemasLoaded reports whether LoadProviderDir already loaded this
-// provider at this digest.
+// ProviderSchemasLoaded reports whether schemas for this provider and digest are loaded.
 func (s *SchemaStore) ProviderSchemasLoaded(provider, digest string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return digest != "" && s.providerDigests[provider] == digest
-}
 
-func (s *SchemaStore) isLoadedProviderModuleLocked(name string) bool {
-	for provider := range s.providerDigests {
-		if CloudProviderModuleName(provider) == name {
+	if digest == "" {
+		return false
+	}
+
+	if s.providerDigests[provider] == digest {
+		return true
+	}
+
+	for _, bundle := range s.providerBundles {
+		if bundle.provider == provider && bundle.digest == digest {
 			return true
 		}
 	}
@@ -575,14 +649,7 @@ func (s *SchemaStore) isLoadedProviderModuleLocked(name string) bool {
 	return false
 }
 
-// LoadProviderDir loads provider schemas from dir (an unpacked bundle root)
-// into the store, replacing schemas previously loaded for this provider. A
-// repeated call with the same digest is a no-op.
-func (s *SchemaStore) LoadProviderDir(provider, digest, dir string) error {
-	if s.ProviderSchemasLoaded(provider, digest) {
-		return nil
-	}
-
+func parseProviderSchemas(dir string) (map[SchemaIndex]*spec.Schema, error) {
 	parsed := make(map[SchemaIndex]*spec.Schema)
 	walkFunc := func(path string, info os.FileInfo, err error) error {
 		if err != nil || info == nil {
@@ -605,7 +672,43 @@ func (s *SchemaStore) LoadProviderDir(provider, digest, dir string) error {
 		return nil
 	}
 	if err := filepath.Walk(dir, walkFunc); err != nil {
-		return fmt.Errorf("walk provider schemas dir %s: %w", dir, err)
+		return nil, fmt.Errorf("walk provider schemas dir %s: %w", dir, err)
+	}
+
+	return parsed, nil
+}
+
+func (s *SchemaStore) isLoadedProviderModuleLocked(name string) bool {
+	for provider := range s.providerDigests {
+		if CloudProviderModuleName(provider) == name {
+			return true
+		}
+	}
+
+	for _, bundle := range s.providerBundles {
+		if CloudProviderModuleName(bundle.provider) == name {
+			return true
+		}
+	}
+
+	return false
+}
+
+// LoadProviderDir loads provider schemas from dir (an unpacked bundle root)
+// into the store, replacing schemas previously loaded for this provider. A
+// repeated call with the same digest is a no-op.
+func (s *SchemaStore) LoadProviderDir(provider, digest, dir string) error {
+	s.mu.RLock()
+	loaded := digest != "" && s.providerDigests[provider] == digest
+	s.mu.RUnlock()
+
+	if loaded {
+		return nil
+	}
+
+	parsed, err := parseProviderSchemas(dir)
+	if err != nil {
+		return err
 	}
 
 	indexes := make([]SchemaIndex, 0, len(parsed))
@@ -626,6 +729,36 @@ func (s *SchemaStore) LoadProviderDir(provider, digest, dir string) error {
 	}
 	s.providerIndexes[provider] = indexes
 	s.providerDigests[provider] = digest
+	return nil
+}
+
+func (s *SchemaStore) LoadProviderBundleDir(provider, digest, dir string) error {
+	key := filepath.Clean(dir)
+
+	s.mu.RLock()
+	bundle := s.providerBundles[key]
+	loaded := bundle != nil && digest != "" && bundle.digest == digest
+
+	s.mu.RUnlock()
+
+	if loaded {
+		return nil
+	}
+
+	parsed, err := parseProviderSchemas(dir)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if bundle := s.providerBundles[key]; bundle != nil && digest != "" && bundle.digest == digest {
+		return nil
+	}
+
+	s.providerBundles[key] = &providerBundleSchemaCache{provider: provider, digest: digest, schemas: parsed}
+
 	return nil
 }
 

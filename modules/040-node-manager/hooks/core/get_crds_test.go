@@ -332,4 +332,16 @@ spec:
 				ConsistOf("name", "nodeType", "engine"))
 		})
 	})
+
+	Context("InfraProvider engine flags", func() {
+		It("selects MCM without legacy machineClassKind", func() {
+			f.ValuesDelete("nodeManager.internal.cloudProvider.machineClassKind")
+			f.ValuesSet("nodeManager.internal.mcmEnabled", true)
+			f.BindingContexts.Set(f.KubeStateSet(stateNGProper))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.nodeGroups.0.engine").String()).To(Equal("MCM"))
+		})
+	})
 })

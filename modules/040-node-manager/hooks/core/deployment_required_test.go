@@ -168,4 +168,17 @@ metadata:
 		})
 	})
 
+	Context("InfraProvider MCM engine without legacy machineClassKind", func() {
+		BeforeEach(func() {
+			f.ValuesDelete("nodeManager.internal.cloudProvider.machineClassKind")
+			f.ValuesSet("nodeManager.internal.mcmEnabled", true)
+			f.BindingContexts.Set(f.KubeStateSet(nodeGroupCloudEphemeral))
+			f.RunHook()
+		})
+
+		It("deploys MCM for the cloud group", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.machineControllerManagerEnabled").Bool()).To(BeTrue())
+		})
+	})
 })

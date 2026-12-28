@@ -42,7 +42,14 @@ bb-minget-install
 */}}
 bb-rpp-get-install{{ if ne .runType "ClusterBootstrap" }} 0{{ end }}
 {{- if and (ne .nodeGroup.nodeType "Static") ( .nodeGroup.cloudProviderType )}}
-  {{- if $bootstrap_script_network := $.Files.Get (printf "deckhouse/candi/cloud-providers/%s/bashible/bootstrap-networks.sh.tpl" .nodeGroup.cloudProviderType) | default ($.Files.Get (printf "candi/cloud-providers/%s/bashible/bootstrap-networks.sh.tpl" .nodeGroup.cloudProviderType) ) }}
+  {{- $bootstrap_script_network := "" }}
+  {{- with .nodeGroup.cloudProviderBootstrapNetworksPath }}
+    {{- $bootstrap_script_network = $.Files.Get . }}
+  {{- end }}
+  {{- if not $bootstrap_script_network }}
+    {{- $bootstrap_script_network = $.Files.Get (printf "deckhouse/candi/cloud-providers/%s/bashible/bootstrap-networks.sh.tpl" .nodeGroup.cloudProviderType) | default ($.Files.Get (printf "candi/cloud-providers/%s/bashible/bootstrap-networks.sh.tpl" .nodeGroup.cloudProviderType) ) }}
+  {{- end }}
+  {{- if $bootstrap_script_network }}
     {{- $bootstrap_script_network = regexReplaceAll "^#!/bin/bash\n" $bootstrap_script_network "" }}
     {{- tpl ($bootstrap_script_network) $ | nindent 0 }}
   {{- end }}

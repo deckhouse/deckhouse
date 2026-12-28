@@ -6,6 +6,10 @@ properties:
     type: object
     default: {}
     properties:
+      configSource:
+        type: string
+        default: clusterConfiguration
+        enum: [clusterConfiguration, moduleConfig]
       capyControllerManagerWebhookCert:
         type: object
         default: {}

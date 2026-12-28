@@ -44,6 +44,16 @@ func PrepareBootstrap(
 	}
 
 	candiBashibleDir := filepath.Join(globalOptions.CandiDir, "bashible")
+	providerBashibleDir := resolveProviderBashibleDir(globalOptions.CandiDir, metaConfig.ProviderName, metaConfig.ProviderBundleDir)
+
+	if providerBashibleDir != "" {
+		nodeGroup, ok := bashibleData["nodeGroup"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("read node group from the bundle config: unexpected type %T", bashibleData["nodeGroup"])
+		}
+
+		nodeGroup["cloudProviderBootstrapNetworksPath"] = filepath.Join(providerBashibleDir, "bootstrap-networks.sh.tpl")
+	}
 
 	saveInfo := []saveFromTo{
 		{
@@ -54,11 +64,13 @@ func PrepareBootstrap(
 				filepath.Join(candiBashibleDir, "bootstrap", "02-bootstrap-bashible.sh.tpl"): {}, // will running in next stage
 			},
 		},
-		{
-			from: filepath.Join(globalOptions.CandiDir, "cloud-providers", metaConfig.ProviderName, "bashible", "common-steps"),
+	}
+	if providerBashibleDir != "" {
+		saveInfo = append(saveInfo, saveFromTo{
+			from: filepath.Join(providerBashibleDir, "common-steps"),
 			to:   bootstrapDir,
 			data: bashibleData,
-		},
+		})
 	}
 
 	return dhlog.RunProcess(ctx, dhlog.FromContext(ctx), "Render bootstrap templates", func(ctx context.Context) error {

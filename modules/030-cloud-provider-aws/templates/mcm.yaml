@@ -1,5 +1,6 @@
 {{- $providerID := "aws" -}}
-{{- $mcm := .Files.Glob "cloud-instance-manager/**" -}}
+{{- $mcmLegacy := .Files.Glob "cloud-instance-manager/*" -}}
+{{- $mcm := .Files.Glob "cloud-instance-manager/provider/*" -}}
 ---
 apiVersion: v1
 kind: Secret
@@ -10,4 +11,17 @@ metadata:
     "cloud-provider.deckhouse.io/ephemeral-nodes-templates" "mcm"
     "cloud-provider.deckhouse.io/name" $providerID
     )) | nindent 2 }}
+data: {{ $mcmLegacy.AsSecrets | nindent 2 }}
+{{- if has "deckhouse.io/v1alpha1/InfraProvider" (dig "discovery" "apiVersions" (list) .Values.global) }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ printf "d8-cloud-provider-%s-mcm" $providerID }}
+  namespace: d8-cloud-provider-aws
+  annotations:
+    infra-provider.deckhouse.io/release-revision: {{ .Release.Revision | quote }}
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+type: Opaque
 data: {{ $mcm.AsSecrets | nindent 2 }}
+{{- end }}

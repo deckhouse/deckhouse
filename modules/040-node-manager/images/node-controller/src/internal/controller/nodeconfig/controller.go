@@ -25,8 +25,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
+	infrav1alpha1 "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -106,6 +108,9 @@ func (r *Reconciler) SetupWatches(w register.Watcher) {
 		return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: allRequestName}}}
 	})
 	w.Watches(&v1.NodeGroup{}, allMapper)
+	w.Watches(&infrav1alpha1.InfraProvider{}, allMapper, builder.WithPredicates(predicate.Funcs{
+		UpdateFunc: infraProviderChanged,
+	}))
 	// A node reporting its applied spec frees its rollout slot. The predicate is
 	// mandatory: the agent republishes status constantly and this mapper enqueues
 	// the ALL-nodes key, so unfiltered heartbeats would re-render the whole fleet.
@@ -175,13 +180,17 @@ func (r *Reconciler) SetupWatches(w register.Watcher) {
 	watchedModuleConfig.SetGroupVersionKind(moduleConfigGVK)
 	w.Watches(watchedModuleConfig, allMapper, builder.WithPredicates(predicate.Funcs{
 		CreateFunc: func(e event.CreateEvent) bool {
-			return e.Object.GetName() == network.ModuleConfigName
+			return isNodeConfigModuleConfig(e.Object.GetName())
 		},
 		DeleteFunc: func(e event.DeleteEvent) bool {
-			return e.Object.GetName() == network.ModuleConfigName
+			return isNodeConfigModuleConfig(e.Object.GetName())
 		},
 		UpdateFunc: func(e event.UpdateEvent) bool {
-			return e.ObjectNew.GetName() == network.ModuleConfigName && network.NetworkGroupChanged(e.ObjectOld, e.ObjectNew)
+			if e.ObjectNew.GetName() == network.ModuleConfigName {
+				return network.NetworkGroupChanged(e.ObjectOld, e.ObjectNew)
+			}
+
+			return providerModuleConfigChanged(e)
 		},
 	}))
 }
@@ -200,6 +209,31 @@ func operationPhaseChanged(before, after client.Object) bool {
 func isDisruption(obj client.Object) bool {
 	op, ok := obj.(*deckhousev1alpha1.NodeOperation)
 	return !ok || op.Spec.Type == deckhousev1alpha1.NodeOperationTypeDisruption
+}
+
+func infraProviderChanged(e event.UpdateEvent) bool {
+	if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() {
+		return true
+	}
+
+	oldProvider, oldOK := e.ObjectOld.(*infrav1alpha1.InfraProvider)
+
+	newProvider, newOK := e.ObjectNew.(*infrav1alpha1.InfraProvider)
+	if !oldOK || !newOK {
+		return true
+	}
+
+	return oldProvider.Status.ObservedParametersRV != newProvider.Status.ObservedParametersRV ||
+		oldProvider.Status.ObservedDependenciesDigest != newProvider.Status.ObservedDependenciesDigest
+}
+
+func isNodeConfigModuleConfig(name string) bool {
+	return name == network.ModuleConfigName || strings.HasPrefix(name, "cloud-provider-")
+}
+
+func providerModuleConfigChanged(e event.UpdateEvent) bool {
+	return strings.HasPrefix(e.ObjectNew.GetName(), "cloud-provider-") &&
+		e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration()
 }
 
 func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

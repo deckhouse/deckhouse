@@ -125,6 +125,14 @@ func (p *Provider) NeedToUseTofu() bool {
 }
 
 func (p *Provider) IsVMChange(rc plan.ResourceChange) bool {
+	if set, ok := p.settings.(interface{ VMResources() []*vmresource.Rule }); ok {
+		for _, rule := range set.VMResources() {
+			if vmresource.Match(rc, rule) {
+				return true
+			}
+		}
+	}
+
 	rule := p.settings.VMResource()
 	if rule == nil {
 		// Legacy bundle: no vmResource rule in plan_rules.yml. Synthesise a

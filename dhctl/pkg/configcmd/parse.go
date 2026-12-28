@@ -48,18 +48,20 @@ func DefineCommandParseClusterConfiguration(cmd *cobra.Command, opts *options.Op
 				return fmt.Errorf("read configs from stdin: %w", err)
 			}
 
-			metaConfig, err = config.ParseConfigFromData(
+			metaConfig, err = config.ParseConfigFromDataEnsureProvider(
 				ctx,
 				string(data),
 				validatorProvider,
 				&opts.Global,
 				config.ValidateOptionStrictUnmarshal(true),
+				config.ValidateOptionAllowOfflineBundle(true),
 			)
 			if err != nil {
 				return err
 			}
 		} else {
-			metaConfig, err = config.ParseConfig(ctx, []string{opts.Render.ParseInputFile}, validatorProvider, &opts.Global)
+			metaConfig, err = config.ParseConfig(ctx, []string{opts.Render.ParseInputFile}, validatorProvider, &opts.Global,
+				config.ValidateOptionAllowOfflineBundle(true))
 			if err != nil {
 				return err
 			}

@@ -21,7 +21,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/yaml"
+
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 )
@@ -81,7 +85,7 @@ func TestResolveCNIBootstrapSettings_DefaultOnly(t *testing.T) {
 			Default: map[string]any{"tunnelMode": "Disabled", "createNodeRoutes": true},
 		},
 	}
-	got, err := resolveCNIBootstrapSettings(b, nil)
+	got, err := resolveCNIBootstrapSettings(t.Context(), b, nil)
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"tunnelMode": "Disabled", "createNodeRoutes": true}, got)
 }
@@ -105,7 +109,7 @@ func TestResolveCNIBootstrapSettings_RuleMatches(t *testing.T) {
 		"simple": map[string]any{"podNetworkMode": "VXLAN"},
 	})
 
-	got, err := resolveCNIBootstrapSettings(b, pcc)
+	got, err := resolveCNIBootstrapSettings(t.Context(), b, pcc)
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"tunnelMode": "VXLAN", "masqueradeMode": "BPF"}, got)
 }
@@ -129,7 +133,7 @@ func TestResolveCNIBootstrapSettings_RuleNoMatch(t *testing.T) {
 		"simple": map[string]any{"podNetworkMode": "DirectRouting"},
 	})
 
-	got, err := resolveCNIBootstrapSettings(b, pcc)
+	got, err := resolveCNIBootstrapSettings(t.Context(), b, pcc)
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"tunnelMode": "Disabled"}, got)
 }
@@ -163,7 +167,7 @@ func TestResolveCNIBootstrapSettings_FirstMatchingRuleAmongMany(t *testing.T) {
 		"simpleWithInternalNetwork": map[string]any{"podNetworkMode": "VXLAN"},
 	})
 
-	got, err := resolveCNIBootstrapSettings(b, pcc)
+	got, err := resolveCNIBootstrapSettings(t.Context(), b, pcc)
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"tunnelMode": "VXLAN", "masqueradeMode": "BPF"}, got)
 }
@@ -183,7 +187,7 @@ func TestResolveCNIBootstrapSettings_UnknownSourceSkipped(t *testing.T) {
 			}},
 		},
 	}
-	got, err := resolveCNIBootstrapSettings(b, nil)
+	got, err := resolveCNIBootstrapSettings(t.Context(), b, nil)
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"tunnelMode": "Disabled"}, got)
 }
@@ -431,11 +435,201 @@ config:
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := resolveCNIBootstrapSettings(b, mustPCC(t, tt.pcc))
+			got, err := resolveCNIBootstrapSettings(t.Context(), b, mustPCC(t, tt.pcc))
 			require.NoError(t, err)
 			require.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestCNIOverrides_OriginalLayoutSurvivesRealConfigPreparation(t *testing.T) {
+	newMeta := func() *MetaConfig {
+		return &MetaConfig{
+			ClusterType:  CloudClusterType,
+			ProviderName: "openstack",
+			InfraProvider: &v1alpha1.InfraProvider{Spec: v1alpha1.InfraProviderSpec{Cluster: &v1alpha1.ClusterSpec{CNI: &v1alpha1.CNISpec{
+				Module:   "cni-cilium",
+				Settings: &runtime.RawExtension{Raw: []byte(`{"tunnelMode":"Disabled"}`)},
+				Overrides: []v1alpha1.CNIOverride{{
+					Match:    v1alpha1.MatchRule{Field: "networkMode", Section: v1alpha1.SectionLayout, EqualsString: new("VXLAN")},
+					Settings: &runtime.RawExtension{Raw: []byte(`{"tunnelMode":"VXLAN"}`)},
+				}},
+			}}}},
+		}
+	}
+
+	t.Run("PCC", func(t *testing.T) {
+		m := newMeta()
+		m.ProviderClusterConfig = mustPCC(t, map[string]any{
+			"layout":               "StandardWithNoRouter",
+			"masterNodeGroup":      map[string]any{"replicas": 1},
+			"standardWithNoRouter": map[string]any{"networkMode": "VXLAN"},
+		})
+		require.NoError(t, m.extractProviderClusterFields())
+		require.Equal(t, "standard-with-no-router", m.Layout, "Terraform keeps the kebab-case layout")
+
+		analysis, err := AnalyzeCNIBootstrap(t.Context(), m, nil)
+		require.NoError(t, err)
+		require.Equal(t, "VXLAN", analysis.ModuleConfig.Recommended.Spec.Settings["tunnelMode"])
+	})
+
+	t.Run("ModuleConfig", func(t *testing.T) {
+		m := newMeta()
+		enabled := true
+		m.ModuleConfigs = []*ModuleConfig{{
+			ObjectMeta: metav1.ObjectMeta{Name: "cloud-provider-openstack"},
+			Spec: ModuleConfigSpec{Enabled: &enabled, Settings: SettingsValues{
+				"nodes": map[string]any{"parameters": map[string]any{
+					"layout":               "StandardWithNoRouter",
+					"standardWithNoRouter": map[string]any{"networkMode": "VXLAN"},
+				}},
+			}},
+		}}
+		require.NoError(t, m.applyCloudProviderModuleSettings())
+		require.Equal(t, "standard-with-no-router", m.Layout)
+
+		analysis, err := AnalyzeCNIBootstrap(t.Context(), m, nil)
+		require.NoError(t, err)
+		require.Equal(t, "VXLAN", analysis.ModuleConfig.Recommended.Spec.Settings["tunnelMode"])
+	})
+}
+
+func TestCNIOverrides_YAMLParseToConsumerWithMultiwordLayout(t *testing.T) {
+	candiDir := t.TempDir()
+	providerDir := filepath.Join(candiDir, "cloud-providers", "openstack")
+	require.NoError(t, os.MkdirAll(providerDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(providerDir, "provider.yaml"), []byte(`apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: openstack
+spec:
+  cluster:
+    cni:
+      module: cni-cilium
+      settings:
+        tunnelMode: Disabled
+      overrides:
+      - match:
+          field: networkMode
+          section: Layout
+          equalsString: VXLAN
+        settings:
+          tunnelMode: VXLAN
+  machines:
+    instanceClass:
+      kind: OpenStackInstanceClass
+`), 0o600))
+
+	const configYAML = `apiVersion: deckhouse.io/v1
+kind: ClusterConfiguration
+clusterType: Cloud
+cloud:
+  provider: OpenStack
+  prefix: test
+podSubnetCIDR: 10.111.0.0/16
+serviceSubnetCIDR: 10.222.0.0/16
+kubernetesVersion: "1.33"
+clusterDomain: cluster.local
+---
+apiVersion: deckhouse.io/v1
+kind: OpenStackClusterConfiguration
+layout: StandardWithNoRouter
+masterNodeGroup:
+  replicas: 1
+standardWithNoRouter:
+  networkMode: VXLAN
+`
+
+	globalOptions := &options.GlobalOptions{CandiDir: candiDir}
+
+	meta, err := ParseConfigFromData(t.Context(), configYAML, DummyValidatorProvider(), globalOptions, ValidateOptionSkipSchemaValidation(true))
+	require.NoError(t, err)
+	require.Equal(t, "standard-with-no-router", meta.Layout)
+	require.Equal(t, "StandardWithNoRouter", meta.OriginalLayout)
+
+	analysis, err := AnalyzeCNIBootstrap(t.Context(), meta, globalOptions)
+	require.NoError(t, err)
+	require.Equal(t, "VXLAN", analysis.ModuleConfig.Recommended.Spec.Settings["tunnelMode"])
+
+	value, found, err := ProviderFieldValue(meta, v1alpha1.FieldSpec{Field: "networkMode", Section: v1alpha1.SectionLayout})
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "VXLAN", value)
+}
+
+func TestLegacyCNIBootstrap_PinnedNestedCandiOverridesLocal(t *testing.T) {
+	root := t.TempDir()
+	candiDir := filepath.Join(root, "local-candi")
+	bundleDir := filepath.Join(root, "bundle")
+	localPath := filepath.Join(candiDir, "cloud-providers", "gcp", cniBootstrapFileName)
+	pinnedPath := filepath.Join(bundleDir, "candi", cniBootstrapFileName)
+	writeLegacyCNI := func(path, tunnelMode string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("schemaVersion: 1\nname: cilium\nconfig:\n  default:\n    tunnelMode: "+tunnelMode+"\n"), 0o600))
+	}
+	writeLegacyCNI(localPath, "Disabled")
+	writeLegacyCNI(pinnedPath, "VXLAN")
+
+	m := &MetaConfig{ClusterType: CloudClusterType, ProviderName: "gcp", ProviderBundleDir: bundleDir}
+
+	analysis, err := AnalyzeCNIBootstrap(t.Context(), m, &options.GlobalOptions{CandiDir: candiDir})
+	require.NoError(t, err)
+	require.Equal(t, "VXLAN", analysis.ModuleConfig.Recommended.Spec.Settings["tunnelMode"])
+}
+
+func TestProviderYAMLOmittedCNIDoesNotUseLegacy(t *testing.T) {
+	m := &MetaConfig{
+		ClusterType:   CloudClusterType,
+		ProviderName:  "external",
+		InfraProvider: &v1alpha1.InfraProvider{Spec: v1alpha1.InfraProviderSpec{Cluster: &v1alpha1.ClusterSpec{}}},
+	}
+
+	user := newTestCNIModuleConfig(t, "cni-flannel", nil, true)
+	m.ModuleConfigs = []*ModuleConfig{user}
+
+	analysis, err := analyzeCNIBootstrap(t.Context(), m, nil, "schemaVersion: 1\nname: cilium\nconfig:\n  default: {}\n")
+	require.NoError(t, err)
+	require.True(t, analysis.Matches)
+	require.Nil(t, analysis.ModuleConfig.Recommended)
+	require.Same(t, user, analysis.ModuleConfig.UserInput)
+
+	require.NoError(t, ApplyCNIBootstrap(t.Context(), m, nil))
+	require.Equal(t, []*ModuleConfig{user}, m.ModuleConfigs)
+
+	m.ModuleConfigs = nil
+	require.NoError(t, ApplyCNIBootstrap(t.Context(), m, nil))
+	require.Empty(t, m.ModuleConfigs)
+}
+
+func TestCNIOverrides_ApplyAllAndIgnoreInactiveLayoutSection(t *testing.T) {
+	m := &MetaConfig{
+		ClusterType:  CloudClusterType,
+		ProviderName: "test",
+		Layout:       "Standard",
+		ProviderClusterConfig: mustPCC(t, map[string]any{
+			"networkMode": "VXLAN",
+			"standard":    map[string]any{},
+			"simple":      map[string]any{"podNetworkMode": "VXLAN"},
+		}),
+		InfraProvider: &v1alpha1.InfraProvider{Spec: v1alpha1.InfraProviderSpec{Cluster: &v1alpha1.ClusterSpec{CNI: &v1alpha1.CNISpec{
+			Module:   "cni-cilium",
+			Settings: &runtime.RawExtension{Raw: []byte(`{"tunnelMode":"Disabled","createNodeRoutes":false,"masqueradeMode":"Netfilter"}`)},
+			Overrides: []v1alpha1.CNIOverride{
+				{Match: v1alpha1.MatchRule{Field: "networkMode", EqualsString: new("VXLAN")}, Settings: &runtime.RawExtension{Raw: []byte(`{"tunnelMode":"VXLAN"}`)}},
+				{Match: v1alpha1.MatchRule{Field: "networkMode", EqualsString: new("VXLAN")}, Settings: &runtime.RawExtension{Raw: []byte(`{"createNodeRoutes":true,"masqueradeMode":"BPF"}`)}},
+				{Match: v1alpha1.MatchRule{Field: "podNetworkMode", Section: v1alpha1.SectionLayout, EqualsString: new("VXLAN")}, Settings: &runtime.RawExtension{Raw: []byte(`{"tunnelMode":"DirectRouting"}`)}},
+			},
+		}}}},
+	}
+
+	analysis, err := AnalyzeCNIBootstrap(t.Context(), m, nil)
+	require.NoError(t, err)
+
+	settings := analysis.ModuleConfig.Recommended.Spec.Settings
+	require.Equal(t, "VXLAN", settings["tunnelMode"])
+	require.Equal(t, true, settings["createNodeRoutes"])
+	require.Equal(t, "BPF", settings["masqueradeMode"])
 }
 
 func mustPCC(t *testing.T, m map[string]any) map[string]json.RawMessage {

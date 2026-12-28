@@ -100,6 +100,16 @@ func TestRenderMatchesHelmGoldens(t *testing.T) {
 // bootstrap it retries until the machine-health-check wipes the node. So the timer has to
 // be tested before the token — a node that is already under bashible must answer 2, not 1 —
 // and a node whose bootstrap merely broke off must fall through to the install.
+func TestRenderCloudConfigUsesProviderDeclaredMounts(t *testing.T) {
+	in := azureInput(frozenFiles(t))
+	in.CloudConfigMounts = []string{"/dev/disk/azure/scratch1 /var/lib/kubelet ext4 defaults,nofail 0 2"}
+
+	got, err := RenderCloudConfig(in)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "- /dev/disk/azure/scratch1 /var/lib/kubelet ext4 defaults,nofail 0 2\n")
+	assert.NotContains(t, string(got), "ephemeral0 /mnt/resource")
+}
+
 func TestStaticScriptPreambleGuards(t *testing.T) {
 	script, err := RenderStaticScript(staticInput(frozenFiles(t)))
 	require.NoError(t, err)

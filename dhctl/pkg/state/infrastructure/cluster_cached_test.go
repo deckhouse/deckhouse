@@ -66,10 +66,23 @@ func TestPopulateMetaConfigRestoresTheBundleOfTheCachedMetaConfig(t *testing.T) 
 	}
 
 	t.Run("the recorded bundle gets its schemas loaded", func(t *testing.T) {
+		writeCachedProviderDescriptor(t, bundleDir, provider)
 		metaConfig, err := populate(t.Context(), t, &config.MetaConfig{ProviderName: provider, ProviderBundleDir: bundleDir})
 		require.NoError(t, err)
 		require.Equal(t, bundleDir, metaConfig.ProviderBundleDir)
 		require.True(t, config.NewSchemaStore(globalOptions).ProviderSchemasLoaded(provider, digest))
+	})
+
+	t.Run("a recorded bundle without a descriptor is rejected", func(t *testing.T) {
+		require.NoError(t, os.Remove(filepath.Join(bundleDir, "provider.yaml")))
+		_, err := populate(t.Context(), t, &config.MetaConfig{ProviderName: provider, ProviderBundleDir: bundleDir})
+		require.ErrorContains(t, err, "provider.yaml")
+	})
+
+	t.Run("a descriptor for another provider is rejected", func(t *testing.T) {
+		writeCachedProviderDescriptor(t, bundleDir, "other")
+		_, err := populate(t.Context(), t, &config.MetaConfig{ProviderName: provider, ProviderBundleDir: bundleDir})
+		require.ErrorContains(t, err, "does not match cloud provider")
 	})
 
 	// With --skip-resources the next thing the operator sees is "State not found in cache", so say why.
@@ -81,4 +94,19 @@ func TestPopulateMetaConfigRestoresTheBundleOfTheCachedMetaConfig(t *testing.T) 
 		require.ErrorContains(t, err, "kubernetes API is unreachable")
 		require.Contains(t, logged.String(), "The cached cluster configuration predates provider bundle tracking, reading it from the cluster instead")
 	})
+}
+
+func writeCachedProviderDescriptor(t *testing.T, dir, providerName string) {
+	t.Helper()
+
+	descriptor := `apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: ` + providerName + `
+spec:
+  machines:
+    instanceClass:
+      kind: CachedInstanceClass
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "provider.yaml"), []byte(descriptor), 0o600))
 }

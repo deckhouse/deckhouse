@@ -24,6 +24,7 @@ limitations under the License.
 package machinetemplate
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -36,6 +37,8 @@ import (
 // engine at runtime, so a future contract change ships as v3 next to v2 rather than as a silent
 // behaviour change under the same name.
 const ContractVersionV2 = "v2"
+
+var ErrUnsupportedContractVersion = errors.New("unsupported machine-template contract version")
 
 // Contract is the parsed capi/template.yaml of a cloud-provider module.
 type Contract struct {
@@ -90,13 +93,20 @@ var reservedMachineDeploymentFields = []string{"infrastructureRef", "bootstrap",
 // rather than defaulted away: a provider file that does not say what it means must fail loudly at
 // load time, not render something plausible into a cluster.
 func ParseContract(data []byte) (*Contract, error) {
+	header := struct {
+		Version string `json:"version"`
+	}{}
+	if err := yaml.Unmarshal(data, &header); err != nil {
+		return nil, fmt.Errorf("parse machine-template contract version: %w", err)
+	}
+
+	if header.Version != ContractVersionV2 {
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedContractVersion, header.Version)
+	}
+
 	c := &Contract{}
 	if err := yaml.UnmarshalStrict(data, c); err != nil {
 		return nil, fmt.Errorf("parse machine-template contract: %w", err)
-	}
-
-	if c.Version != ContractVersionV2 {
-		return nil, fmt.Errorf("unsupported machine-template contract version %q, want %q", c.Version, ContractVersionV2)
 	}
 	if strings.TrimSpace(c.Template) == "" {
 		return nil, fmt.Errorf("machine-template contract has an empty template")
@@ -110,6 +120,16 @@ func ParseContract(data []byte) (*Contract, error) {
 	}
 	if err := validateRolloutFields("providerRolloutFields", c.ProviderRolloutFields); err != nil {
 		return nil, err
+	}
+
+	for _, field := range c.ProviderRolloutFields {
+		for segment := range strings.SplitSeq(strings.ToLower(field), ".") {
+			for _, denied := range []string{"password", "token", "secret", "key", "cert", "credential"} {
+				if strings.Contains(segment, denied) {
+					return nil, fmt.Errorf("providerRolloutFields: field %q contains secret-like key segment %q", field, segment)
+				}
+			}
+		}
 	}
 
 	c.MachineDeployment.parsedFields = make(map[string]*template.Template, len(c.MachineDeployment.AdditionalFields))

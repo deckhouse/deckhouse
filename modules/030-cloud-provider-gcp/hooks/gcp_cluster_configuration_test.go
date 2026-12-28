@@ -154,6 +154,7 @@ data:
 
 		It("All values should be gathered from discovered data", func() {
 			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("cloudProviderGcp.internal.configSource").String()).To(Equal("clusterConfiguration"))
 			Expect(f.ValuesGet("cloudProviderGcp.internal.providerClusterConfiguration.provider.region").String()).To(Equal("europe-west4"))
 			Expect(f.ValuesGet("cloudProviderGcp.internal.providerClusterConfiguration.sshKey").String()).To(Equal("ssh-rsa AAA"))
 			Expect(f.ValuesGet("cloudProviderGcp.internal.providerClusterConfiguration.masterNodeGroup.instanceClass.diskSizeGb").Int()).To(BeEquivalentTo(20))

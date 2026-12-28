@@ -247,6 +247,8 @@ aggregationRule:
     - matchLabels:
         node-manager.deckhouse.io/aggregate-to-cluster-autoscaler: "true"
 ---
+# This legacy cluster-wide binding is the Phase 1-2 compatibility bridge for
+# cluster-scoped InstanceClasses and existing provider fragments.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -261,6 +263,39 @@ subjects:
   name: {{ $serviceAccountName }}
   namespace: d8-cloud-instance-manager
   {{- end }}
+{{- end }}
+
+{{- if include "cluster_autoscaler_enabled" . }}
+---
+# Namespaced MachineClass and MachineTemplate fragments use a separate label so
+# their aggregated rules are effective only in d8-cloud-instance-manager.
+# This is outside the per-deployment macro: CAPI-only, MCM-only and split mode all
+# use the cluster-autoscaler ServiceAccount, and the objects must render only once.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:node-manager:cluster-autoscaler:aggregated-namespaced-role
+  {{- include "helm_lib_module_labels" (list . (dict "app" "cluster-autoscaler")) | nindent 2 }}
+rules: []
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        node-manager.deckhouse.io/aggregate-to-cluster-autoscaler-namespaced: "true"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: d8:node-manager:cluster-autoscaler:aggregated-namespaced-role
+  namespace: d8-cloud-instance-manager
+  {{- include "helm_lib_module_labels" (list . (dict "app" "cluster-autoscaler")) | nindent 2 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: d8:node-manager:cluster-autoscaler:aggregated-namespaced-role
+subjects:
+- kind: ServiceAccount
+  name: cluster-autoscaler
+  namespace: d8-cloud-instance-manager
 {{- end }}
 
 {{- if include "cluster_autoscaler_mcm_enabled" . }}

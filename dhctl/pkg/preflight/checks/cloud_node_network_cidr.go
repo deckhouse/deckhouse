@@ -22,6 +22,8 @@ import (
 	"sort"
 	"strings"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
+
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	preflight "github.com/deckhouse/deckhouse/dhctl/pkg/preflight"
 )
@@ -72,7 +74,9 @@ func (c CloudNodeNetworkCIDRIntersectionCheck) Run(_ context.Context) (string, e
 	if !c.MetaConfig.HasClusterConfiguration() {
 		return "", preflight.NotApplicable("there is no ClusterConfiguration to read the subnets from")
 	}
-	if len(c.MetaConfig.ProviderClusterConfig) == 0 {
+
+	hasProviderYAML := c.MetaConfig.InfraProvider != nil && c.MetaConfig.InfraProvider.Spec.Cluster != nil
+	if len(c.MetaConfig.ProviderClusterConfig) == 0 && !hasProviderYAML {
 		return "", preflight.NotApplicable("there is no %s to read the node network from", providerDocumentKind(c.MetaConfig.ProviderName))
 	}
 
@@ -81,7 +85,15 @@ func (c CloudNodeNetworkCIDRIntersectionCheck) Run(_ context.Context) (string, e
 		return "", err
 	}
 
-	networks := collectNodeNetworkCIDRs(c.MetaConfig.ProviderClusterConfig, providerDocumentKind(c.MetaConfig.ProviderName))
+	var networks []nodeNetwork
+	if hasProviderYAML {
+		networks, err = collectProviderYAMLNetworks(c.MetaConfig)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		networks = collectNodeNetworkCIDRs(c.MetaConfig.ProviderClusterConfig, providerDocumentKind(c.MetaConfig.ProviderName))
+	}
 	if len(networks) == 0 {
 		return "", preflight.NotApplicable("%s declares no node network CIDR", providerDocumentKind(c.MetaConfig.ProviderName))
 	}
@@ -129,6 +141,42 @@ func (c CloudNodeNetworkCIDRIntersectionCheck) Run(_ context.Context) (string, e
 
 	return fmt.Sprintf("podSubnetCIDR %s and serviceSubnetCIDR %s do not overlap %s",
 		podCIDR, serviceCIDR, describeNetworks(networks)), nil
+}
+
+func collectProviderYAMLNetworks(meta *config.MetaConfig) ([]nodeNetwork, error) {
+	cluster := meta.InfraProvider.Spec.Cluster
+	fields := make([]v1alpha1.FieldSpec, 0, 1+len(cluster.AdditionalNetworks))
+	fields = append(fields, cluster.NodeNetwork)
+	fields = append(fields, cluster.AdditionalNetworks...)
+
+	networks := make([]nodeNetwork, 0, len(fields))
+	for _, field := range fields {
+		value, found, err := config.ProviderFieldValue(meta, field)
+		if err != nil {
+			return nil, err
+		}
+
+		if !found {
+			continue
+		}
+
+		cidr, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("provider field %s is not a CIDR string", field.Field)
+		}
+
+		path := field.Field
+		if field.Section == v1alpha1.SectionLayout {
+			path = config.ProviderLayoutSection(meta) + "." + path
+		}
+
+		networks = append(networks, nodeNetwork{
+			field: providerDocumentKind(meta.ProviderName) + "." + path,
+			cidr:  cidr,
+		})
+	}
+
+	return networks, nil
 }
 
 type nodeNetwork struct {

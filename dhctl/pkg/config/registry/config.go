@@ -149,6 +149,10 @@ func (p *ConfigProvider) IsLocal() (bool, error) {
 	return false, nil
 }
 
+func (p *ConfigProvider) UsesDefaultRegistry() bool {
+	return p.initConfig == nil && p.deckhouseSettings == nil && !p.bundleBootstrap
+}
+
 // RemoteData returns the remote registry Data derived from the provided configuration.
 // It is used only for preliminary registry information retrieval.
 func (p *ConfigProvider) RemoteData() (Data, error) {

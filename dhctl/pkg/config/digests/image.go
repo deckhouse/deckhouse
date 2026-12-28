@@ -16,11 +16,24 @@ package digests
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
 
 type ImagesDigests = map[string]map[string]any
+
+var ErrImageNotFound = errors.New("image digest not found")
+
+type imageNotFoundError string
+
+func (e imageNotFoundError) Error() string {
+	return string(e)
+}
+
+func (e imageNotFoundError) Is(target error) bool {
+	return target == ErrImageNotFound
+}
 
 // The candi image of this installer. Its name is also the name of the directory it is unpacked into.
 const (
@@ -47,6 +60,9 @@ func GetAllDigests() (ImagesDigests, error) {
 	if err := json.Unmarshal(content, &digests); err != nil {
 		return nil, fmt.Errorf("Could not unmarshal image digests: %w", err)
 	}
+	if digests == nil {
+		return nil, fmt.Errorf("Could not unmarshal image digests: top-level value is null")
+	}
 
 	return digests, nil
 }
@@ -58,13 +74,16 @@ func GetImage(section, name string) (string, error) {
 	}
 
 	sec, ok := digests[section]
+	if ok && sec == nil {
+		return "", fmt.Errorf("Image digests section '%s' is null", section)
+	}
 	if !ok || len(sec) == 0 {
-		return "", fmt.Errorf("Image digests section '%s' not found or empty", section)
+		return "", imageNotFoundError(fmt.Sprintf("Image digests section '%s' not found or empty", section))
 	}
 
 	imgRaw, ok := sec[name]
 	if !ok {
-		return "", fmt.Errorf("Image '%s' not found in section '%s'", name, section)
+		return "", imageNotFoundError(fmt.Sprintf("Image '%s' not found in section '%s'", name, section))
 	}
 
 	img, ok := imgRaw.(string)

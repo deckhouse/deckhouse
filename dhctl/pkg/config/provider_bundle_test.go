@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -31,6 +32,7 @@ import (
 	"time"
 
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -39,6 +41,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/config/digests"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/actions/registrydata"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/client"
@@ -235,20 +238,22 @@ clusterType: Static
 	require.Zero(t, digestCalls.Load(), "static cluster must not resolve provider digest")
 }
 
-func TestEnsureProviderBundleInTreeNoop(t *testing.T) {
+func TestEnsureProviderBundleInTreeUsesPinnedBundle(t *testing.T) {
 	for _, provider := range []string{"VCD", "AWS"} {
 		t.Run(provider, func(t *testing.T) {
+			const digest = "sha256:in-tree"
 			var digestCalls atomic.Int32
-			stubProviderDigest(t, "sha256:unused", &digestCalls)
+			stubProviderDigest(t, digest, &digestCalls)
 
 			globalOptions := ensureTestGlobalOptions(t)
-			schemaPath := filepath.Join(globalOptions.CandiDir, "cloud-providers", strings.ToLower(provider), "openapi")
-			require.NoError(t, os.MkdirAll(schemaPath, 0o755))
-			require.NoError(t, os.WriteFile(filepath.Join(schemaPath, "cluster_configuration.yaml"), []byte("kind: X\napiVersions: []\n"), 0o644))
+			kind := provider + "ClusterConfiguration"
+			writeTestProviderSchema(t, filepath.Join(globalOptions.CandiDir, "cloud-providers", strings.ToLower(provider)), kind)
+			bundleDir := writeUnpackedBundle(t, globalOptions.DownloadDir, provider, digest, kind)
 
-			_, err := ensureProviderBundleFromConfig(context.Background(), []string{ensureClusterConfigDoc(provider)}, globalOptions)
+			dir, err := ensureProviderBundleFromConfig(t.Context(), []string{ensureClusterConfigDoc(provider)}, globalOptions)
 			require.NoError(t, err)
-			require.Zero(t, digestCalls.Load(), "in-tree provider with bundled candi must not resolve digest")
+			require.Equal(t, bundleDir, dir)
+			require.Equal(t, int32(1), digestCalls.Load(), "an in-tree provider uses its pinned bundle")
 		})
 	}
 }
@@ -289,7 +294,7 @@ func TestEnsureProviderBundleDownloadsLoadsAndCaches(t *testing.T) {
 
 	schemaStore := NewSchemaStore(globalOptions)
 	require.True(t, schemaStore.ProviderSchemasLoaded("enstest", "sha256:enstest1"))
-	require.NotNil(t, schemaStore.Get(&SchemaIndex{Kind: "EnsTestConfiguration", Version: "deckhouse.io/v1"}))
+	require.NotNil(t, schemaStore.getSchema(&SchemaIndex{Kind: "EnsTestConfiguration", Version: "deckhouse.io/v1"}, dir))
 
 	// Warm path: no second download.
 	_, err = ensureProviderBundleFromConfig(context.Background(), docs, globalOptions)
@@ -350,7 +355,7 @@ func TestUnpackProviderBundleFailedDownloadLeavesNoDigestDir(t *testing.T) {
 		return conf, bundleRegistryFromConfig, nil
 	}
 
-	_, err = unpackProviderBundle(context.Background(), "enspartial", providerBundleRef{Digest: digest}, registry, globalOptions)
+	_, err = unpackProviderBundle(context.Background(), "enspartial", providerBundleRef{Digest: digest}, registry, globalOptions, false)
 	require.ErrorContains(t, err, "Make that reference reachable", "a failed pull points the operator at the registry")
 	_, statErr := os.Stat(digestDir)
 	require.True(t, os.IsNotExist(statErr), "failed download must not leave a digest dir that poisons the cache")
@@ -360,7 +365,7 @@ func TestUnpackProviderBundleFailedDownloadLeavesNoDigestDir(t *testing.T) {
 
 	fail = false
 
-	_, err = unpackProviderBundle(context.Background(), "enspartial", providerBundleRef{Digest: digest}, registry, globalOptions)
+	_, err = unpackProviderBundle(context.Background(), "enspartial", providerBundleRef{Digest: digest}, registry, globalOptions, false)
 	require.NoError(t, err)
 	_, statErr = os.Stat(filepath.Join(digestDir, "openapi"))
 	require.NoError(t, statErr, "retry after failure must deliver the bundle")
@@ -407,18 +412,15 @@ func TestEnsureProviderBundleUsesResolvedImageReference(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// An explicit opt-in has to reach the resolver even for a provider whose schemas ship in candi:
-// returning on those alone would leave dhctl validating the configuration against them while
-// cluster-bootstrapper installs the module build the very same config.yml pinned.
-func TestEnsureProviderBundlePinnedModuleReachesResolver(t *testing.T) {
+// In-tree providers always use the pinned installer bundle; an explicit module opt-in selects another one.
+func TestEnsureProviderBundleInTreeReachesResolver(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		doc      string
-		digest   string
-		resolved bool
+		name   string
+		doc    string
+		digest string
 	}{
-		{name: "no opt-in", digest: "sha256:enspinnednone"},
-		{name: "spec.source", digest: "sha256:enspinnedsource", resolved: true, doc: `
+		{name: "installer digest", digest: "sha256:enspinnednone"},
+		{name: "spec.source", digest: "sha256:enspinnedsource", doc: `
 apiVersion: deckhouse.io/v1alpha1
 kind: ModuleConfig
 metadata:
@@ -428,7 +430,7 @@ spec:
   version: 1
   source: deckhouse
 `},
-		{name: "ModulePullOverride", digest: "sha256:enspinnedoverride", resolved: true, doc: `
+		{name: "ModulePullOverride", digest: "sha256:enspinnedoverride", doc: `
 apiVersion: deckhouse.io/v1alpha2
 kind: ModulePullOverride
 metadata:
@@ -452,12 +454,6 @@ spec:
 
 			_, err := ensureProviderBundleFromConfig(context.Background(), docs, globalOptions)
 			require.NoError(t, err)
-
-			if !tc.resolved {
-				require.Zero(t, resolveCalls.Load(), "candi already carries the schemas and nothing pins another build")
-				require.Zero(t, downloadCalls.Load())
-				return
-			}
 
 			require.Equal(t, int32(1), resolveCalls.Load())
 			require.Equal(t, int32(1), downloadCalls.Load())
@@ -583,10 +579,8 @@ func TestEnsureExternalProviderBundleResolvesFromTheClusterEvenForAShippedModule
 	require.True(t, dialed.Load(), "the module shipping in this image must not stand in for the cluster's answer")
 }
 
-// EnsureExternalProviderBundle must not touch the cluster for providers that
-// need no downloaded bundle: a static cluster (no provider) and an in-tree
-// provider whose schemas ship in candi. A nil kube client would panic in
-// GetRegistryData, so a nil error proves the early exit before any cluster read.
+// EnsureExternalProviderBundle must not touch the cluster for a static cluster. An unpinned in-tree
+// provider may be looked up in the module chain, but needs no bundle registry when no bundle is pinned.
 func TestEnsureExternalProviderBundleSkipsClusterRead(t *testing.T) {
 	staticCluster := `
 apiVersion: deckhouse.io/v1
@@ -613,8 +607,75 @@ cloud:
   provider: VCD
   prefix: test
 `
-	_, _, err = EnsureProviderBundleFromCluster(t.Context(), nil, vcdCluster, &options.GlobalOptions{DownloadDir: t.TempDir(), CandiDir: candiDir})
+	getter := func(context.Context) (*client.KubernetesClient, error) {
+		return client.NewFakeKubernetesClient(), nil
+	}
+	_, _, err = EnsureProviderBundleFromCluster(t.Context(), getter, vcdCluster, &options.GlobalOptions{DownloadDir: t.TempDir(), CandiDir: candiDir})
 	require.NoError(t, err)
+}
+
+func TestMalformedInstallerDigestDoesNotDowngradeInTreeBundle(t *testing.T) {
+	for _, source := range []string{"bootstrap", "offline parse", "cluster"} {
+		t.Run(source, func(t *testing.T) {
+			const provider = "vcd"
+
+			globalOptions := ensureTestGlobalOptions(t)
+			writeTestProviderSchema(t, filepath.Join(globalOptions.CandiDir, "cloud-providers", provider), "VCDClusterConfiguration")
+			digestsFile := filepath.Join(t.TempDir(), "images_digests.json")
+			require.NoError(t, os.WriteFile(digestsFile, []byte(`{"cloudProviderVcd":{"terraformManager":42}}`), 0o600))
+			t.Setenv(digests.ImagesDigestsFileEnv, digestsFile)
+
+			if source != "cluster" {
+				_, err := ensureProviderBundleFromConfig(t.Context(), []string{ensureClusterConfigDoc(provider)}, globalOptions,
+					ValidateOptionAllowOfflineBundle(source == "offline parse"))
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "not a string")
+
+				return
+			}
+
+			getter := func(context.Context) (*client.KubernetesClient, error) {
+				return client.NewFakeKubernetesClient(), nil
+			}
+			_, _, err := EnsureProviderBundleFromCluster(t.Context(), getter, ensureClusterConfigDoc(provider), globalOptions)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "not a string")
+		})
+	}
+}
+
+func TestEnsureProviderBundleFromClusterUsesPinnedInTreeBundle(t *testing.T) {
+	const (
+		provider = "vcd"
+		digest   = "sha256:pinned-vcd"
+	)
+
+	globalOptions := ensureTestGlobalOptions(t)
+	writeTestProviderSchema(t, filepath.Join(globalOptions.CandiDir, "cloud-providers", provider), "VCDClusterConfiguration")
+	bundleDir := writeUnpackedBundle(t, globalOptions.DownloadDir, provider, digest, "VCDClusterConfiguration")
+	stubProviderDigest(t, digest, nil)
+
+	getter := func(context.Context) (*client.KubernetesClient, error) {
+		t.Fatal("a warm pinned in-tree bundle needs no cluster registry read")
+		return nil, nil
+	}
+
+	dir, gotDigest, err := EnsureProviderBundleFromCluster(t.Context(), getter, ensureClusterConfigDoc(provider), globalOptions)
+	require.NoError(t, err)
+	require.Equal(t, bundleDir, dir)
+	require.Equal(t, digest, gotDigest)
+
+	dir, err = ensureProviderBundleFromConfig(t.Context(), []string{ensureClusterConfigDoc(provider)}, globalOptions)
+	require.NoError(t, err)
+	require.Equal(t, bundleDir, dir)
+
+	registryData := func(context.Context) (registrydata.RegistryData, error) {
+		t.Fatal("a warm pinned in-tree bundle needs no registry data")
+		return registrydata.RegistryData{}, nil
+	}
+	dir, err = prepareClusterProviderBundle(t.Context(), nil, provider, registryData, globalOptions, false)
+	require.NoError(t, err)
+	require.Equal(t, bundleDir, dir)
 }
 
 func TestEnsureProviderBundleFromClusterFailedDownloadIsAnError(t *testing.T) {
@@ -705,7 +766,7 @@ func TestEnsureProviderBundleDownloadsTheNewDigest(t *testing.T) {
 	require.Equal(t, providerdir.DigestDir(globalOptions.DownloadDir, provider, wanted), dir)
 
 	require.True(t, NewSchemaStore(globalOptions).ProviderSchemasLoaded(provider, wanted), "the new digest's schemas must be the loaded ones")
-	require.NotNil(t, NewSchemaStore(globalOptions).Get(&SchemaIndex{Kind: "EnsNewDigestConfiguration", Version: "deckhouse.io/v1"}))
+	require.NotNil(t, NewSchemaStore(globalOptions).getSchema(&SchemaIndex{Kind: "EnsNewDigestConfiguration", Version: "deckhouse.io/v1"}, dir))
 }
 
 func TestEnsureProviderBundleReturnsTheDirOfTheResolvedDigest(t *testing.T) {
@@ -808,10 +869,141 @@ func TestParseConfigPreparesTheProviderBundle(t *testing.T) {
 	require.Equal(t, providerdir.DigestDir(globalOptions.DownloadDir, "yandex", digest), metaConfig.ProviderBundleDir)
 }
 
+func TestParseConfigUsesLocalCandiWhenPinnedBundleIsOffline(t *testing.T) {
+	const digest = "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+	digestsFile := filepath.Join(t.TempDir(), "images_digests.json")
+	require.NoError(t, os.WriteFile(digestsFile, []byte(`{"cloudProviderYandex":{"terraformManager":"`+digest+`"}}`), 0o600))
+	t.Setenv(digests.ImagesDigestsFileEnv, digestsFile)
+
+	globalOptions := ensureTestGlobalOptions(t)
+	writeTestProviderSchema(t, filepath.Join(globalOptions.CandiDir, "cloud-providers", "yandex"), "YandexClusterConfiguration")
+
+	providerDir := filepath.Join(globalOptions.CandiDir, "cloud-providers", "yandex")
+	writeTestProviderDescriptor(t, providerDir, "yandex", "YandexClusterConfiguration")
+
+	offline := &net.DNSError{Err: "offline", Name: "registry.deckhouse.io"}
+	stubProviderDownloadError(t, offline)
+
+	clusterDoc, _, _ := strings.Cut(yandexCompleteConfig, "---")
+	path := writeConfig(t, clusterDoc)
+	metaConfig, err := ParseConfig(t.Context(), []string{path}, DummyValidatorProvider(), globalOptions,
+		ValidateOptionAllowOfflineBundle(true))
+	require.NoError(t, err)
+	require.NotNil(t, metaConfig.InfraProvider)
+	require.Equal(t, "yandex", metaConfig.InfraProvider.Name)
+	require.Empty(t, metaConfig.ProviderBundleDir)
+
+	_, err = ParseConfig(t.Context(), []string{writeConfig(t, yandexCompleteConfig)}, DummyValidatorProvider(), globalOptions,
+		ValidateOptionAllowOfflineBundle(true))
+	require.ErrorIs(t, err, offline)
+
+	_, err = ParseConfig(t.Context(), []string{path}, DummyValidatorProvider(), globalOptions)
+	require.ErrorIs(t, err, offline)
+}
+
+func TestOfflineBundleFallbackRejectsExternalBundles(t *testing.T) {
+	offline := &net.DNSError{Err: "offline", Name: "registry.example.com"}
+	stubProviderDownloadError(t, offline)
+
+	t.Run("local candi is missing", func(t *testing.T) {
+		stubProviderDigest(t, "sha256:dvp", nil)
+		globalOptions := ensureTestGlobalOptions(t)
+
+		dir, err := ensureProviderBundleFromConfig(t.Context(), []string{ensureClusterConfigDoc("dvp")}, globalOptions,
+			ValidateOptionAllowOfflineBundle(true))
+		require.ErrorIs(t, err, offline)
+		require.Empty(t, dir)
+	})
+
+	t.Run("external pin takes precedence over local candi", func(t *testing.T) {
+		globalOptions := ensureTestGlobalOptions(t)
+		writeTestProviderSchema(t, filepath.Join(globalOptions.CandiDir, "cloud-providers", "vcd"), "VCDClusterConfiguration")
+		registry, err := image.NewRegistryConfig("HTTPS", "registry.example.com/modules", "", "", "")
+		require.NoError(t, err)
+
+		original := resolveProviderBundleRef
+		resolveProviderBundleRef = func(context.Context, string, providerModuleLookup, *options.GlobalOptions) (providerBundleRef, error) {
+			return providerBundleRef{
+				Image:          "registry.example.com/modules/cloud-provider-vcd@sha256:vcd",
+				Digest:         "sha256:vcd",
+				Registry:       registry,
+				RegistrySource: bundleRegistryFromModuleSource,
+			}, nil
+		}
+		t.Cleanup(func() { resolveProviderBundleRef = original })
+
+		dir, err := ensureProviderBundleFromConfig(t.Context(), []string{ensureClusterConfigDoc("vcd")}, globalOptions,
+			ValidateOptionAllowOfflineBundle(true))
+		require.ErrorIs(t, err, offline)
+		require.Empty(t, dir)
+	})
+}
+
+func TestPrepareProviderBundleDirUsesLocalCandiWhenPinnedBundleIsOffline(t *testing.T) {
+	const digest = "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+	digestsFile := filepath.Join(t.TempDir(), "images_digests.json")
+	require.NoError(t, os.WriteFile(digestsFile, []byte(`{"cloudProviderVcd":{"terraformManager":"`+digest+`"}}`), 0o600))
+	t.Setenv(digests.ImagesDigestsFileEnv, digestsFile)
+	globalOptions := ensureTestGlobalOptions(t)
+	writeTestProviderSchema(t, filepath.Join(globalOptions.CandiDir, "cloud-providers", "vcd"), "VCDClusterConfiguration")
+
+	kubeCl := client.NewFakeKubernetesClient()
+	testCreateKubeSystemSecret(t, kubeCl, ClusterConfigSecretName, map[string][]byte{
+		"cluster-configuration.yaml": []byte(ensureClusterConfigDoc("vcd")),
+	})
+
+	gvr := schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1alpha1", Resource: "registryconfigs"}
+	_, err := kubeCl.Dynamic().Resource(gvr).Create(t.Context(), &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "deckhouse.io/v1alpha1", "kind": "RegistryConfig",
+		"metadata": map[string]any{"name": "registry"},
+		"spec":     map[string]any{"mode": "Managed"},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	_, err = kubeCl.CoreV1().Secrets("d8-system").Create(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "deckhouse-registry"},
+		Data: map[string][]byte{
+			".dockerconfigjson": []byte(`{"auths":{"registry.d8-system.svc:5001":{"auth":"dXNlcm5hbWU6cGFzc3dvcmQ="}}}`),
+			"imagesRegistry":    []byte("registry.d8-system.svc:5001/deckhouse"),
+			"scheme":            []byte("HTTPS"),
+		},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	offline := &net.DNSError{Err: "offline", Name: "registry.d8-system.svc"}
+	stubProviderDownloadError(t, offline)
+
+	dir, err := PrepareProviderBundleDir(t.Context(), kubeCl, globalOptions)
+	require.NoError(t, err)
+	require.Empty(t, dir)
+
+	_, err = kubeCl.CoreV1().Secrets("d8-system").Create(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "registry-config"},
+		Data:       map[string][]byte{"imagesRepo": []byte("registry.example.com/deckhouse")},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	dir, err = PrepareProviderBundleDir(t.Context(), kubeCl, globalOptions)
+	require.ErrorIs(t, err, offline)
+	require.Empty(t, dir)
+}
+
 func TestParseConfigFromDataEnsureProviderUsesTheBundleDirHandedIn(t *testing.T) {
 	downloadDir := t.TempDir()
 	bundleDir := tests.StubDeliveredProviderBundle(t, downloadDir, "yandex")
 	globalOptions := &options.GlobalOptions{DownloadDir: downloadDir}
+
+	require.NoError(t, os.WriteFile(filepath.Join(bundleDir, "provider.yaml"), []byte(`apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: yandex
+spec:
+  cluster:
+    nodeCreationPolicy: Sequential
+  machines:
+    instanceClass:
+      kind: YandexInstanceClass
+`), 0o600))
 	// Whoever hands the dir in has loaded its schemas, the way commander's delivery does.
 	require.NoError(t, NewSchemaStore(globalOptions).LoadProviderDir("yandex", tests.StubBundleDigest(), bundleDir))
 
@@ -821,6 +1013,9 @@ func TestParseConfigFromDataEnsureProviderUsesTheBundleDirHandedIn(t *testing.T)
 	metaConfig, err := ParseConfigFromDataEnsureProvider(t.Context(), yandexCompleteConfig, DummyValidatorProvider(), globalOptions, ValidateOptionProviderBundleDir(bundleDir))
 	require.NoError(t, err)
 	require.Equal(t, bundleDir, metaConfig.ProviderBundleDir)
+	require.NotNil(t, metaConfig.InfraProvider)
+	require.Equal(t, "yandex", metaConfig.InfraProvider.Name)
+	require.Equal(t, "Sequential", string(metaConfig.InfraProvider.Spec.Cluster.NodeCreationPolicy))
 	require.Zero(t, digestCalls.Load(), "a bundle dir was handed in, nothing may be resolved")
 }
 
@@ -917,7 +1112,7 @@ func TestUseUnpackedProviderBundle(t *testing.T) {
 	got, err := UseUnpackedProviderBundle(t.Context(), ensureClusterConfigDoc("EnsState"), digest, globalOptions)
 	require.NoError(t, err)
 	require.Equal(t, dir, got)
-	require.NotNil(t, NewSchemaStore(globalOptions).Get(&SchemaIndex{Kind: "EnsStateConfiguration", Version: "deckhouse.io/v1"}))
+	require.NotNil(t, NewSchemaStore(globalOptions).getSchema(&SchemaIndex{Kind: "EnsStateConfiguration", Version: "deckhouse.io/v1"}, dir))
 	require.True(t, NewSchemaStore(globalOptions).ProviderSchemasLoaded("ensstate", digest), "the schemas of this digest are loaded into this process")
 }
 
@@ -945,12 +1140,21 @@ func TestRestoreProviderBundle(t *testing.T) {
 	t.Run("a bundle on disk gets its schemas loaded", func(t *testing.T) {
 		dir := providerdir.DigestDir(globalOptions.DownloadDir, "ensrestore", "sha256:ensrestore")
 		writeTestProviderSchema(t, dir, "EnsRestoreConfiguration")
+		writeTestProviderDescriptor(t, dir, "ensrestore", "EnsRestoreConfiguration")
 
 		usable, err := RestoreProviderBundle(t.Context(), &MetaConfig{ProviderName: "ensrestore", ProviderBundleDir: dir}, globalOptions)
 		require.NoError(t, err)
 		require.True(t, usable)
-		require.NotNil(t, NewSchemaStore(globalOptions).Get(&SchemaIndex{Kind: "EnsRestoreConfiguration", Version: "deckhouse.io/v1"}))
+		require.NotNil(t, NewSchemaStore(globalOptions).getSchema(&SchemaIndex{Kind: "EnsRestoreConfiguration", Version: "deckhouse.io/v1"}, dir))
 		require.True(t, NewSchemaStore(globalOptions).ProviderSchemasLoaded("ensrestore", "sha256:ensrestore"), "the schemas of this digest are loaded into this process")
+	})
+
+	t.Run("a legacy in-tree provider needs no descriptor", func(t *testing.T) {
+		writeTestProviderSchema(t, filepath.Join(globalOptions.CandiDir, "cloud-providers", "yandex"), "YandexClusterConfiguration")
+
+		usable, err := RestoreProviderBundle(t.Context(), &MetaConfig{ProviderName: "yandex"}, globalOptions)
+		require.NoError(t, err)
+		require.True(t, usable)
 	})
 }
 
@@ -958,6 +1162,31 @@ func TestRestoreProviderBundle(t *testing.T) {
 // downloaded, and an empty provider has no section to require.
 func TestProviderRequiresClusterConfigIsFalseWithoutAProvider(t *testing.T) {
 	require.False(t, ProviderRequiresClusterConfig(""))
+}
+
+func TestProviderClusterConfigRequiredAllowsDescriptorBackedModuleConfig(t *testing.T) {
+	candiDir := t.TempDir()
+	writeTestProviderSchema(t, filepath.Join(candiDir, "cloud-providers", "yandex"), "YandexClusterConfiguration")
+	globalOptions := &options.GlobalOptions{CandiDir: candiDir}
+	enabled := true
+	metaConfig := &MetaConfig{
+		ProviderName: "yandex",
+		InfraProvider: &v1alpha1.InfraProvider{
+			ObjectMeta: metav1.ObjectMeta{Name: "yandex"},
+		},
+		ModuleConfigs: []*ModuleConfig{{
+			ObjectMeta: metav1.ObjectMeta{Name: "cloud-provider-yandex"},
+			Spec:       ModuleConfigSpec{Enabled: &enabled},
+		}},
+	}
+	require.False(t, providerClusterConfigRequired(metaConfig, globalOptions))
+
+	metaConfig.InfraProvider = nil
+	require.True(t, providerClusterConfigRequired(metaConfig, globalOptions), "ModuleConfig alone must not relax the legacy guard")
+
+	metaConfig.InfraProvider = &v1alpha1.InfraProvider{}
+	metaConfig.ModuleConfigs[0].Spec.Enabled = nil
+	require.True(t, providerClusterConfigRequired(metaConfig, globalOptions), "a descriptor without an enabled ModuleConfig still requires PCC")
 }
 
 // A digest already unpacked is not going to be downloaded again, so nothing may ask for a registry
@@ -979,7 +1208,7 @@ func TestUpdateProviderBundleSkipsTheRegistryForAnUnpackedDigest(t *testing.T) {
 		return nil, bundleRegistryFromConfig, fmt.Errorf("registry unreachable")
 	}
 
-	_, gotDigest, err := updateProviderBundle(context.Background(), provider, nil, registry, globalOptions)
+	_, gotDigest, err := updateProviderBundle(context.Background(), provider, nil, registry, globalOptions, false)
 	require.NoError(t, err)
 	require.Equal(t, digest, gotDigest)
 	require.Zero(t, asked.Load(), "the digest was already on disk; the registry must not be read")
@@ -1013,7 +1242,7 @@ func TestPrepareProviderBundleLoadsTheUnpackedBundleWithoutTheRegistry(t *testin
 
 	// No deckhouse-registry: reading the registry would fail the call.
 	kubeCl := client.NewFakeKubernetesClient()
-	testCreateKubeSystemSecret(t, kubeCl, clusterConfigSecretName, map[string][]byte{
+	testCreateKubeSystemSecret(t, kubeCl, ClusterConfigSecretName, map[string][]byte{
 		"cluster-configuration.yaml": []byte(ensureClusterConfigDoc(provider)),
 	})
 
@@ -1027,7 +1256,7 @@ func TestPrepareProviderBundleStaticNoop(t *testing.T) {
 	stubProviderDigest(t, "sha256:unused", &digestCalls)
 
 	kubeCl := client.NewFakeKubernetesClient()
-	testCreateKubeSystemSecret(t, kubeCl, clusterConfigSecretName, map[string][]byte{
+	testCreateKubeSystemSecret(t, kubeCl, ClusterConfigSecretName, map[string][]byte{
 		"cluster-configuration.yaml": []byte("apiVersion: deckhouse.io/v1\nkind: ClusterConfiguration\nclusterType: Static\n"),
 	})
 
@@ -1060,7 +1289,7 @@ func prepareFromClusterRegistry(t *testing.T, provider string, data registrydata
 	t.Helper()
 	registryData := func(context.Context) (registrydata.RegistryData, error) { return data, nil }
 
-	_, err := prepareClusterProviderBundle(context.Background(), nil, provider, registryData, globalOptions)
+	_, err := prepareClusterProviderBundle(context.Background(), nil, provider, registryData, globalOptions, false)
 	return err
 }
 
@@ -1227,7 +1456,7 @@ func TestPrepareProviderBundleOverSSHNamesTheStoreThatLacksTheBundle(t *testing.
 	)
 
 	kubeCl := client.NewFakeKubernetesClient()
-	testCreateKubeSystemSecret(t, kubeCl, clusterConfigSecretName, map[string][]byte{
+	testCreateKubeSystemSecret(t, kubeCl, ClusterConfigSecretName, map[string][]byte{
 		"cluster-configuration.yaml": []byte(ensureClusterConfigDoc(provider)),
 	})
 
@@ -1404,4 +1633,56 @@ func TestIsImageMissing(t *testing.T) {
 			require.Equal(t, tc.want, isImageMissing(tc.err))
 		})
 	}
+}
+
+func TestPrepareProviderBundleDirRejectsOfflineFallbackForLegacyExternalRegistry(t *testing.T) {
+	const digest = "sha256:0000000000000000000000000000000000000000000000000000000000000001"
+	digestsFile := filepath.Join(t.TempDir(), "images_digests.json")
+	require.NoError(t, os.WriteFile(digestsFile, []byte(`{"cloudProviderVcd":{"terraformManager":"`+digest+`"}}`), 0o600))
+	t.Setenv(digests.ImagesDigestsFileEnv, digestsFile)
+	globalOptions := ensureTestGlobalOptions(t)
+	writeTestProviderSchema(t, filepath.Join(globalOptions.CandiDir, "cloud-providers", "vcd"), "VCDClusterConfiguration")
+
+	kubeCl := client.NewFakeKubernetesClient()
+	testCreateKubeSystemSecret(t, kubeCl, ClusterConfigSecretName, map[string][]byte{
+		"cluster-configuration.yaml": []byte(ensureClusterConfigDoc("vcd")),
+	})
+	_, err := kubeCl.CoreV1().Secrets("d8-system").Create(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "deckhouse-registry"},
+		Data: map[string][]byte{
+			".dockerconfigjson": []byte(`{"auths":{"registry.example.com":{"auth":"dXNlcm5hbWU6cGFzc3dvcmQ="}}}`),
+			"imagesRegistry":    []byte("registry.example.com/deckhouse"),
+			"scheme":            []byte("HTTPS"),
+		},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	offline := &net.DNSError{Err: "offline", Name: "registry.example.com"}
+	stubProviderDownloadError(t, offline)
+
+	_, err = PrepareProviderBundleDir(t.Context(), kubeCl, globalOptions)
+	require.Error(t, err)
+	require.ErrorIs(t, err, offline)
+}
+
+func TestPrepareProviderBundleDirRejectsMalformedStringDigestWithEmptyRegistry(t *testing.T) {
+	digestsFile := filepath.Join(t.TempDir(), "images_digests.json")
+	require.NoError(t, os.WriteFile(digestsFile, []byte(`{"cloudProviderVcd":{"terraformManager":"sha256:bad"}}`), 0o600))
+	t.Setenv(digests.ImagesDigestsFileEnv, digestsFile)
+	globalOptions := ensureTestGlobalOptions(t)
+	writeTestProviderSchema(t, filepath.Join(globalOptions.CandiDir, "cloud-providers", "vcd"), "VCDClusterConfiguration")
+
+	kubeCl := client.NewFakeKubernetesClient()
+	testCreateKubeSystemSecret(t, kubeCl, ClusterConfigSecretName, map[string][]byte{
+		"cluster-configuration.yaml": []byte(ensureClusterConfigDoc("vcd")),
+	})
+	_, err := kubeCl.CoreV1().Secrets("d8-system").Create(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "deckhouse-registry"},
+		Data:       map[string][]byte{},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	_, err = PrepareProviderBundleDir(t.Context(), kubeCl, globalOptions)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "invalid provider bundle digest")
 }

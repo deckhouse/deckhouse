@@ -18,11 +18,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure/exec"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure/plan"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/tests"
@@ -116,6 +118,35 @@ func TestGetMasterIPAddressForSSHDecodesAsApply(t *testing.T) {
 	}
 }
 
+func TestGetBaseInfraResultUsesBundleOnlyDiscoverySchema(t *testing.T) {
+	bundleDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(bundleDir, "openapi"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(bundleDir, "openapi", "cloud_discovery_data.yaml"), []byte(`kind: BundleOnlyCloudDiscoveryData
+apiVersions:
+- apiVersion: deckhouse.io/v1
+  openAPISpec:
+    type: object
+    additionalProperties: false
+    required: [apiVersion, kind, zones]
+    properties:
+      apiVersion: {type: string}
+      kind: {type: string}
+      zones:
+        type: array
+        items: {type: string}
+`), 0o600))
+	require.NoError(t, config.NewSchemaStore(nil).LoadProviderBundleDir("bundleonly", "sha256:discovery", bundleDir))
+
+	cloudDiscovery := []byte(`{"apiVersion":"deckhouse.io/v1","kind":"BundleOnlyCloudDiscoveryData","zones":["zone-a"]}`)
+	runner := newTestRunner(&fakeExecutor{outputResp: fakeResponse{resp: cloudDiscovery}}).
+		WithName("test").
+		WithStatePath("./mocks/pipeline/empty_state.json")
+
+	result, err := GetBaseInfraResultWithProviderBundle(t.Context(), runner, nil, bundleDir)
+	require.NoError(t, err)
+	require.Equal(t, cloudDiscovery, result.CloudDiscovery)
+}
+
 func TestCheckBaseInfrastructurePipeline(t *testing.T) {
 	tests.RequireProviderCandiDir(t, "yandex")
 	globalOpts := tests.GlobalOptions(t)
@@ -170,7 +201,7 @@ func TestCheckBaseInfrastructurePipeline(t *testing.T) {
 				WithName("test").
 				WithStatePath("./mocks/pipeline/empty_state.json")
 
-			res, pl, _, err := CheckBaseInfrastructurePipeline(t.Context(), runner, "test", globalOpts)
+			res, pl, _, err := CheckBaseInfrastructurePipeline(t.Context(), runner, "test", globalOpts, "")
 			if tc.expectedErr != nil {
 				require.EqualError(t, err, tc.expectedErr.Error())
 			} else {

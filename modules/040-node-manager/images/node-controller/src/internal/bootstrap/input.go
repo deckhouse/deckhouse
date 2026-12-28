@@ -40,6 +40,7 @@ type Input struct {
 	KubernetesCA           string
 	BootstrapToken         string
 	SSHPublicKey           string
+	CloudConfigMounts      []string
 	Files                  *Files
 }
 

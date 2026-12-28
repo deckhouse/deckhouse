@@ -1,0 +1,9 @@
+{{- if has "deckhouse.io/v1alpha1/InfraProvider" (dig "discovery" "apiVersions" (list) .Values.global) }}
+{{- $provider := .Files.Get "candi/provider.yaml" | fromYaml }}
+{{- $_ := set $provider.metadata "annotations" (dict
+  "helm.sh/resource-policy" "keep"
+  "infra-provider.deckhouse.io/release-revision" (.Release.Revision | toString)
+) }}
+{{- $_ := set $provider.metadata "labels" (dict "heritage" "deckhouse" "module" "cloud-provider-aws") }}
+{{ $provider | toYaml }}
+{{- end }}

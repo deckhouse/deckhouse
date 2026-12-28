@@ -81,5 +81,16 @@ func ParseClusterPayload(ctx context.Context, payload string) (*MetaConfig, erro
 		meta.ProviderName = strings.ToLower(cloud.Provider)
 		meta.OriginalProviderName = cloud.Provider
 	}
+
+	if len(meta.ProviderClusterConfig) > 0 {
+		if err := meta.extractProviderClusterFields(); err != nil {
+			return nil, fmt.Errorf("extract provider cluster fields: %w", err)
+		}
+	}
+
+	if err := meta.applyCloudProviderModuleSettings(); err != nil {
+		return nil, fmt.Errorf("apply cloud provider module settings: %w", err)
+	}
+
 	return meta, nil
 }

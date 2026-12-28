@@ -6,6 +6,20 @@
   {{- end }}
 {{- end }}
 
+{{- define "mcm_provider_type" }}
+  {{- .Values.nodeManager.internal.cloudProvider.type }}
+{{- end }}
+
+{{- define "mcm_machine_safety_orphan_vms_period" }}
+  {{- if .Values.nodeManager.internal.machineSafetyOrphanVMsPeriod }}
+    {{- .Values.nodeManager.internal.machineSafetyOrphanVMsPeriod }}
+  {{- else if eq (include "mcm_provider_type" .) "yandex" }}
+    {{- "30s" }}
+  {{- else }}
+    {{- "5m" }}
+  {{- end }}
+{{- end }}
+
 {{- define "capi_controller_manager_enabled" }}
   {{- if not .Values.nodeManager.capiEmergencyBrake }}
     {{- if .Values.nodeManager.internal.capiControllerManagerEnabled }}

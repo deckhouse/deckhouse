@@ -21,6 +21,7 @@ import (
 	"sort"
 	"testing"
 
+	infrav1alpha1 "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -38,6 +39,68 @@ import (
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 )
+
+func TestInfraProviderChanged(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*infrav1alpha1.InfraProvider)
+		exp    bool
+	}{
+		{name: "resourceVersion only", mutate: func(provider *infrav1alpha1.InfraProvider) {
+			provider.ResourceVersion = "2"
+		}},
+		{name: "unrelated annotation", mutate: func(provider *infrav1alpha1.InfraProvider) {
+			provider.Annotations["example.com/other"] = "changed"
+		}},
+		{name: "spec generation", mutate: func(provider *infrav1alpha1.InfraProvider) {
+			provider.Generation = 2
+		}, exp: true},
+		{name: "release revision", mutate: func(provider *infrav1alpha1.InfraProvider) {
+			provider.Annotations[infrav1alpha1.AnnotationReleaseRevision] = "release-b"
+		}, exp: true},
+		{name: "parameters resourceVersion", mutate: func(provider *infrav1alpha1.InfraProvider) {
+			provider.Status.ObservedParametersRV = "parameters-2"
+		}, exp: true},
+		{name: "dependencies digest", mutate: func(provider *infrav1alpha1.InfraProvider) {
+			provider.Status.ObservedDependenciesDigest = "digest-2"
+		}, exp: true},
+		{name: "observed generation", mutate: func(provider *infrav1alpha1.InfraProvider) {
+			provider.Status.ObservedGeneration = 1
+		}, exp: true},
+		{name: "ready condition transition", mutate: func(provider *infrav1alpha1.InfraProvider) {
+			provider.Status.Conditions = []metav1.Condition{{
+				Type:   infrav1alpha1.ConditionReady,
+				Status: metav1.ConditionTrue,
+				Reason: "Available",
+			}}
+		}, exp: true},
+		{name: "capi accepted condition transition", mutate: func(provider *infrav1alpha1.InfraProvider) {
+			provider.Status.Conditions = []metav1.Condition{{
+				Type:   infrav1alpha1.ConditionCAPIAccepted,
+				Status: metav1.ConditionTrue,
+				Reason: "Accepted",
+			}}
+		}, exp: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			before := &infrav1alpha1.InfraProvider{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "custom", Generation: 1, ResourceVersion: "1",
+					Annotations: map[string]string{infrav1alpha1.AnnotationReleaseRevision: "release-a"},
+				},
+				Status: infrav1alpha1.InfraProviderStatus{
+					ObservedParametersRV: "parameters-1", ObservedDependenciesDigest: "digest-1",
+				},
+			}
+			after := before.DeepCopy()
+			tc.mutate(after)
+
+			assert.Equal(t, tc.exp, InfraProviderChanged(event.UpdateEvent{ObjectOld: before, ObjectNew: after}))
+		})
+	}
+}
 
 // IsRegistration is the one definition of a registration: the watch predicates, the lazy
 // InstanceClass source, RegistrationRequests and Load all resolve through it, so every condition it
@@ -85,6 +148,59 @@ func TestIsRegistrationSecret(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, IsRegistrationSecret(tc.obj))
+		})
+	}
+}
+
+func TestIsLegacyBootstrapSecret(t *testing.T) {
+	secret := func(namespace, name string, labels map[string]string) *corev1.Secret {
+		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: name, Labels: labels,
+		}}
+	}
+
+	tests := []struct {
+		name string
+		obj  *corev1.Secret
+		want bool
+	}{
+		{
+			name: "kube-system bootstrap secret with provider name",
+			obj: secret("kube-system", "d8-cloud-provider-aws-bashible-bootstrap", map[string]string{
+				"cloud-provider.deckhouse.io/bashible": "bootstrap",
+				"cloud-provider.deckhouse.io/name":     "aws",
+			}),
+			want: true,
+		},
+		{
+			name: "kube-system steps secret is not bootstrap",
+			obj: secret("kube-system", "d8-cloud-provider-aws-bashible-steps", map[string]string{
+				"cloud-provider.deckhouse.io/bashible": "steps",
+				"cloud-provider.deckhouse.io/name":     "aws",
+			}),
+			want: false,
+		},
+		{
+			name: "bootstrap label without provider name",
+			obj: secret("kube-system", "d8-cloud-provider-aws-bashible-bootstrap", map[string]string{
+				"cloud-provider.deckhouse.io/bashible": "bootstrap",
+			}),
+			want: false,
+		},
+		{
+			name: "wrong namespace",
+			obj: secret("default", "d8-cloud-provider-aws-bashible-bootstrap", map[string]string{
+				"cloud-provider.deckhouse.io/bashible": "bootstrap",
+				"cloud-provider.deckhouse.io/name":     "aws",
+			}),
+			want: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, IsLegacyBootstrapSecret(tc.obj))
+			assert.Equal(t, tc.want, IsInputSecret(tc.obj))
 		})
 	}
 }

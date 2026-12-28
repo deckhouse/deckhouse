@@ -40,8 +40,8 @@ func Match(rc plan.ResourceChange, rule *Rule) bool {
 	}
 	if !found {
 		// A pure delete carries no After, so the kind is only in Before.
-		value, _, err = unstructured.NestedString(rc.Change.Before, path...)
-		if err != nil {
+		value, found, err = unstructured.NestedString(rc.Change.Before, path...)
+		if err != nil || !found {
 			return false
 		}
 	}

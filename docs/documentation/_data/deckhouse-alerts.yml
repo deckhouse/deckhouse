@@ -9672,6 +9672,19 @@ alerts:
         The spec.cloudInstances.standby field of NodeGroup {{ $labels.node_group }} is invalid, no standby holders run for it.
       severity: "5"
       markupFormat: markdown
+    - name: NodeGroupStandbyProviderZonesInvalid
+      sourceFile: modules/040-node-manager/monitoring/prometheus-rules/standby-invalid.yaml
+      moduleUrl: 040-node-manager
+      module: node-manager
+      edition: ce
+      description: |
+        NodeGroup `{{ $labels.node_group }}` has no explicit `spec.cloudInstances.zones`.
+        The `discover_standby_ng` hook could not resolve valid `zones.yaml` from the active InfraProvider's parameters Secret.
+        Check the active InfraProvider's `parametersRef` and the `zones.yaml` key in the referenced Secret.
+      summary: |
+        Cannot resolve standby provider zones for NodeGroup {{ $labels.node_group }}.
+      severity: "5"
+      markupFormat: markdown
     - name: NodeGroupUsesDeprecatedMCMEngine
       sourceFile: modules/040-node-manager/monitoring/prometheus-rules/node-group-deprecate.yaml
       moduleUrl: 040-node-manager

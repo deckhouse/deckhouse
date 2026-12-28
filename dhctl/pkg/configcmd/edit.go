@@ -27,6 +27,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/client"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/operations"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/system/providerinitializer"
@@ -101,6 +102,12 @@ func defineEditCommand(cmd *cobra.Command, opts *options.Options, withSSH bool) 
 }
 
 func editSecret(ctx context.Context, kubeCl *client.KubernetesClient, opts *options.Options, name, secret, dataKey string) error {
+	if secret == config.LegacyProviderClusterConfigSecret {
+		if err := operations.RejectLegacyProviderEditOnMcFlow(ctx, kubeCl); err != nil {
+			return err
+		}
+	}
+
 	return operations.SecretEdit(
 		ctx,
 		kubeCl,
@@ -110,7 +117,6 @@ func editSecret(ctx context.Context, kubeCl *client.KubernetesClient, opts *opti
 			Editor:      opts.Render.Editor,
 			TmpDir:      opts.Global.TmpDir,
 			SanityCheck: opts.Global.SanityCheck,
-			OnAbsent:    operations.OnAbsentFor(secret),
 		},
 	)
 }

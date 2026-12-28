@@ -20,10 +20,12 @@ import (
 	"context"
 	"time"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -32,6 +34,7 @@ import (
 	bootstrapv1alpha1 "github.com/deckhouse/node-controller/api/bootstrap.deckhouse.io/v1alpha1"
 	capiv1beta2 "github.com/deckhouse/node-controller/api/cluster.x-k8s.io/v1beta2"
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	nodecommon "github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
@@ -170,6 +173,102 @@ var _ = Describe("NodeBootstrap controller", func() {
 		Consistently(func(g Gomega) {
 			g.Expect(string(getSecret(ctx, g, secretName).Data[secretValueKey])).To(Equal(frozen))
 		}, testenv.NegativeCheckDuration, testenv.EventuallyPoll).Should(Succeed())
+	})
+
+	It("blocks new payloads on Ready false and renews an existing payload after restart", func(ctx context.Context) {
+		name := testenv.UniqueName("not-ready")
+		namespace := "d8-cloud-provider-" + name
+		annotations := map[string]string{v1alpha1.AnnotationReleaseRevision: "release-a"}
+
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})).To(Succeed())
+		parameters := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: "d8-cloud-provider-" + name + "-parameters", Annotations: annotations,
+		}, Data: map[string][]byte{
+			v1alpha1.SecretKeyParametersYAML: []byte("image: test\n"),
+			v1alpha1.SecretKeyZonesYAML:      []byte("- zone-a\n"),
+		}}
+		templates := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: "d8-cloud-provider-" + name + "-capi", Annotations: annotations,
+		}, Data: map[string][]byte{"cluster.yaml": []byte("unused"), "template.yaml": []byte("unused")}}
+
+		Expect(k8sClient.Create(ctx, parameters)).To(Succeed())
+		Expect(k8sClient.Create(ctx, templates)).To(Succeed())
+
+		provider := &v1alpha1.InfraProvider{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "deckhouse.io/v1alpha1", Kind: "InfraProvider"},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: annotations},
+			Spec: v1alpha1.InfraProviderSpec{Machines: v1alpha1.MachinesSpec{
+				InstanceClass: v1alpha1.InstanceClassSpec{APIVersion: "deckhouse.io/v1alpha1", Kind: "DVPInstanceClass"},
+				Engines: v1alpha1.EnginesSpec{CAPI: &v1alpha1.CAPIEngineSpec{
+					InfrastructureCluster: v1alpha1.InfrastructureClusterSpec{APIVersion: "infrastructure.cluster.x-k8s.io/v1alpha1", Kind: "TestCluster"},
+					MachineTemplate:       v1alpha1.MachineTemplateSpec{APIVersion: "infrastructure.cluster.x-k8s.io/v1alpha1", Kind: "TestMachineTemplate"},
+				}},
+			}},
+		}
+		Expect(k8sClient.Create(ctx, provider)).To(Succeed())
+		DeferCleanup(func(ctx context.Context) { _ = k8sClient.Delete(ctx, provider) })
+		snapshot, err := cloudprovider.LoadValidatedSnapshot(ctx, provider,
+			cloudprovider.SecretReader{Reader: k8sClient}, k8sClient)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snapshot.CommonError).NotTo(HaveOccurred())
+		acceptedPatch := &v1alpha1.InfraProvider{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "deckhouse.io/v1alpha1", Kind: "InfraProvider"},
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Status: v1alpha1.InfraProviderStatus{
+				ObservedGeneration: provider.Generation, ObservedDependenciesDigest: snapshot.Dependencies,
+				ObservedEngineDigests: v1alpha1.EngineDigests{CAPI: snapshot.Engines[cloudprovider.EngineCAPI].Digest},
+				Conditions: []metav1.Condition{
+					{Type: v1alpha1.ConditionAccepted, Status: metav1.ConditionTrue, ObservedGeneration: provider.Generation,
+						LastTransitionTime: metav1.Now(), Reason: "ProviderValidated", Message: "valid"},
+					{Type: v1alpha1.ConditionCAPIAccepted, Status: metav1.ConditionTrue, ObservedGeneration: provider.Generation,
+						LastTransitionTime: metav1.Now(), Reason: "EngineValidated", Message: "valid"},
+				},
+			},
+		}
+		Expect(k8sClient.Status().Patch(ctx, acceptedPatch, client.Apply, client.FieldOwner("node-controller"))).To(Succeed())
+		readyPatch := &v1alpha1.InfraProvider{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "deckhouse.io/v1alpha1", Kind: "InfraProvider"},
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Status: v1alpha1.InfraProviderStatus{
+				ObservedParametersRV: parameters.ResourceVersion,
+				Conditions: []metav1.Condition{{Type: v1alpha1.ConditionReady, Status: metav1.ConditionFalse,
+					ObservedGeneration: provider.Generation, LastTransitionTime: metav1.Now(), Reason: "ProviderUnhealthy", Message: "unhealthy"}},
+			},
+		}
+		Expect(k8sClient.Status().Patch(ctx, readyPatch, client.Apply, client.FieldOwner("infra-provider-"+name))).To(Succeed())
+		Eventually(func(g Gomega) {
+			cached := &v1alpha1.InfraProvider{}
+			g.Expect(managerCache.Get(ctx, types.NamespacedName{Name: name}, cached)).To(Succeed())
+			ready := apimeta.FindStatusCondition(cached.Status.Conditions, v1alpha1.ConditionReady)
+			g.Expect(ready).NotTo(BeNil())
+			g.Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
+
+		testenv.CreateImmutableNodeGroup(ctx, k8sClient, name)
+		ensureBootstrapToken(ctx, name)
+		machine := createMachine(ctx, testenv.UniqueName("m"), name)
+		config := createBootstrapConfig(ctx, machine)
+		secretName := machine.Name + dataSecretSuffix
+
+		Consistently(func(g Gomega) {
+			err := k8sClient.Get(ctx, types.NamespacedName{Namespace: config.Namespace, Name: secretName}, &corev1.Secret{})
+			g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		}, testenv.NegativeCheckDuration, testenv.EventuallyPoll).Should(Succeed())
+
+		existing := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: config.Namespace, Name: secretName}, Data: map[string][]byte{
+			secretFormatKey: []byte(secretFormatCloudConfig),
+			secretValueKey:  []byte("#cloud-config\nwrite_files:\n- path: /config/nodeconfig.yaml\n  content: |\n    metadata:\n      name: preserved\n    spec:\n      kubelet:\n        bootstrapToken: expired\n"),
+		}}
+		Expect(k8sClient.Create(ctx, existing)).To(Succeed())
+		nudgeConfig(ctx, config.Name)
+		tokens, err := nodecommon.BootstrapTokens(ctx, k8sClient)
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(func(g Gomega) {
+			value := string(getSecret(ctx, g, secretName).Data[secretValueKey])
+			g.Expect(value).To(ContainSubstring("bootstrapToken: " + tokens[name]))
+			g.Expect(value).To(ContainSubstring("name: preserved"))
+			g.Expect(value).NotTo(ContainSubstring("expired"))
+		}, testenv.EventuallyTimeout, testenv.EventuallyPoll).Should(Succeed())
 	})
 
 	It("does nothing until the config has an owner Machine", func(ctx context.Context) {

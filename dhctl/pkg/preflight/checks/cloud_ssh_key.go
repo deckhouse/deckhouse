@@ -255,36 +255,70 @@ func agentPublicKeys(socket string) []heldKey {
 // declaredSSHPublicKey reads sshPublicKey out of the provider configuration. A key that does not
 // parse is a failure of its own: the cloud would reject it much later, during apply.
 func declaredSSHPublicKey(meta *config.MetaConfig) (ssh.PublicKey, error) {
-	document := providerDocumentKind(meta.ProviderName)
-	raw, ok := meta.ProviderClusterConfig["sshPublicKey"]
-	if !ok || len(raw) == 0 {
-		return nil, nil
-	}
-
-	var authorizedKey string
-	if err := json.Unmarshal(raw, &authorizedKey); err != nil {
-		return nil, preflight.Permanent(&preflight.Failure{
-			Checked:  document + ".sshPublicKey",
-			Observed: "sshPublicKey is not a string",
-			Expected: "an OpenSSH public key, as in ~/.ssh/id_ed25519.pub",
-			Fix:      "set sshPublicKey to the contents of the .pub file",
-		})
-	}
-	if strings.TrimSpace(authorizedKey) == "" {
-		return nil, nil
+	fieldName, authorizedKey, err := declaredAuthorizedKey(meta)
+	if err != nil || strings.TrimSpace(authorizedKey) == "" {
+		return nil, err
 	}
 
 	publicKey, err := parseAuthorizedKey(authorizedKey)
 	if err != nil {
 		return nil, preflight.Permanent(&preflight.Failure{
-			Checked:  document + ".sshPublicKey",
-			Observed: fmt.Sprintf("sshPublicKey is not an OpenSSH public key: %s", err),
+			Checked:  providerDocumentKind(meta.ProviderName) + "." + fieldName,
+			Observed: fmt.Sprintf("%s is not an OpenSSH public key: %s", fieldName, err),
 			Expected: "one line of the form `ssh-ed25519 AAAA… comment`",
 			Fix:      "paste the contents of the .pub file, not the private key and not a PEM block",
 			Err:      err,
 		})
 	}
+
 	return publicKey, nil
+}
+
+func declaredAuthorizedKey(meta *config.MetaConfig) (string, string, error) {
+	fieldName := "sshPublicKey"
+	if strings.EqualFold(meta.ProviderName, "gcp") {
+		fieldName = "sshKey"
+	}
+
+	if meta.InfraProvider == nil || meta.InfraProvider.Spec.Cluster == nil || meta.InfraProvider.Spec.Cluster.SSHPublicKey == nil {
+		var authorizedKey string
+
+		raw, ok := meta.ProviderClusterConfig[fieldName]
+		if !ok || len(raw) == 0 {
+			return fieldName, "", nil
+		}
+
+		if err := json.Unmarshal(raw, &authorizedKey); err != nil {
+			return fieldName, "", preflight.Permanent(&preflight.Failure{
+				Checked:  providerDocumentKind(meta.ProviderName) + "." + fieldName,
+				Observed: fieldName + " is not a string",
+				Expected: "an OpenSSH public key, as in ~/.ssh/id_ed25519.pub",
+				Fix:      "set " + fieldName + " to the contents of the .pub file",
+			})
+		}
+
+		return fieldName, authorizedKey, nil
+	}
+
+	field := *meta.InfraProvider.Spec.Cluster.SSHPublicKey
+	fieldName = field.Field
+
+	value, found, err := config.ProviderFieldValue(meta, field)
+	if err != nil || !found {
+		return fieldName, "", err
+	}
+
+	authorizedKey, ok := value.(string)
+	if !ok {
+		return fieldName, "", preflight.Permanent(&preflight.Failure{
+			Checked:  providerDocumentKind(meta.ProviderName) + "." + fieldName,
+			Observed: fieldName + " is not a string",
+			Expected: "an OpenSSH public key, as in ~/.ssh/id_ed25519.pub",
+			Fix:      "set " + fieldName + " to the contents of the .pub file",
+		})
+	}
+
+	return fieldName, authorizedKey, nil
 }
 
 // parseAuthorizedKey keeps ssh.ParseAuthorizedKey's comment, options and trailing bytes out of

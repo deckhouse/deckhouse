@@ -45,6 +45,8 @@ type editFunc func(context.Context, []byte, *options.GlobalOptions, EditOptions)
 
 var abstractEditing editFunc = Edit
 
+var prepareProviderBundle = dh_config.PrepareProviderBundleDir
+
 var emptySecret = &v1.Secret{
 	TypeMeta: metav1.TypeMeta{
 		APIVersion: v1.SchemeGroupVersion.String(),
@@ -63,8 +65,10 @@ func SecretEdit(
 	editOpts EditOptions,
 ) error {
 	config, err := kubeCl.CoreV1().Secrets(namespace).Get(ctx, secret, metav1.GetOptions{})
+
+	creatingSecret := errors.IsNotFound(err)
 	switch {
-	case errors.IsNotFound(err):
+	case creatingSecret:
 		if editOpts.OnAbsent != nil {
 			if err := editOpts.OnAbsent(ctx, kubeCl); err != nil {
 				return err
@@ -92,12 +96,16 @@ func SecretEdit(
 	if err != nil {
 		return err
 	}
-	// The provider document is validated against the schemas of the provider's bundle, which the
-	// schema store does not read by itself.
-	if secret == dh_config.LegacyProviderClusterConfigSecret {
-		if err := dh_config.PrepareProviderBundle(ctx, kubeCl, globalOptions); err != nil {
+	// Provider documents and ClusterConfiguration are validated against the provider's bundle,
+	// which the schema store does not read by itself.
+	if secret == dh_config.LegacyProviderClusterConfigSecret ||
+		(secret == dh_config.ClusterConfigSecretName && !creatingSecret) {
+		bundleDir, err := prepareProviderBundle(ctx, kubeCl, globalOptions)
+		if err != nil {
 			return err
 		}
+
+		editOpts.ProviderBundleDir = bundleDir
 	}
 	tomb.WithoutInterruptions(func() { modifiedData, err = abstractEditing(ctx, configData, globalOptions, editOpts) })
 	if err != nil {

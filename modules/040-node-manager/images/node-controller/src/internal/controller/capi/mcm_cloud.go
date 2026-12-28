@@ -19,6 +19,8 @@ package capi
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -72,7 +74,6 @@ func (r *MachineDeploymentReconciler) reconcileCloudMCMs(
 	if err != nil {
 		return err
 	}
-	cloudType := registration.Type
 	region := registration.Region
 
 	zones := resolved.Zones
@@ -93,8 +94,10 @@ func (r *MachineDeploymentReconciler) reconcileCloudMCMs(
 
 	// The templates read .nodeGroup.<field>: text/template resolves a lowercase name on a map
 	// only, so the resolved NodeGroup is serialized here and nowhere else.
+	resolved.InstanceClass = provider.ResolveMCMInstanceClass(resolved.InstanceClass)
 	nodeGroupValues := resolved.ToMap()
-	checksum, err := machineclass.RenderChecksum(inputs.Checksum, nodeGroupValues, provider.LegacyValues)
+
+	checksum, err := machineclass.RenderChecksumWithProvider(inputs.Checksum, nodeGroupValues, provider.LegacyValues, registration.CloudVariables)
 	if err != nil {
 		return fmt.Errorf("render checksum for NodeGroup %s: %w", ng.Name, err)
 	}
@@ -108,7 +111,7 @@ func (r *MachineDeploymentReconciler) reconcileCloudMCMs(
 	}
 
 	minReplicas, maxReplicas := getMinMax(ng)
-	awsSpot := cloudType == "aws" && instanceClassSpot(resolved)
+	creationTimeout := mcmCreationTimeout(registration, resolved)
 
 	desiredMDNames := make(map[string]struct{}, len(zones))
 	desiredClassNames := make(map[string]struct{}, len(zones))
@@ -121,6 +124,7 @@ func (r *MachineDeploymentReconciler) reconcileCloudMCMs(
 		desiredClassNames[machineClassName] = struct{}{}
 
 		renderCtx := map[string]interface{}{
+			"provider": registration.CloudVariables,
 			"Values": map[string]interface{}{
 				"global": map[string]interface{}{
 					"discovery": map[string]interface{}{
@@ -166,7 +170,7 @@ func (r *MachineDeploymentReconciler) reconcileCloudMCMs(
 			region:           region,
 			checksum:         checksum,
 			replicas:         replicas,
-			awsSpot:          awsSpot,
+			creationTimeout:  creationTimeout,
 		})
 
 		// Before the MachineClass: machine-controller-manager resolves the credentials and
@@ -485,7 +489,21 @@ func (r *MachineDeploymentReconciler) mcmDesiredReplicas(ctx context.Context, md
 	return int64(calculateReplicas(int32(current), minReplicas, maxReplicas)), nil
 }
 
-// instanceClassSpot reports the provider spot flag; only aws acts on it.
+func mcmCreationTimeout(registration cloudprovider.Registration, resolved derived_status.ResolvedNodeGroup) string {
+	for _, name := range slices.Sorted(maps.Keys(registration.MachineCreationTimeoutOverrides)) {
+		enabled, _ := resolved.InstanceClass[name].(bool)
+		if enabled {
+			return registration.MachineCreationTimeoutOverrides[name]
+		}
+	}
+
+	if !registration.FromInfraProvider && registration.Type == "aws" && instanceClassSpot(resolved) {
+		return "5m"
+	}
+
+	return ""
+}
+
 func instanceClassSpot(resolved derived_status.ResolvedNodeGroup) bool {
 	instanceClass := resolved.InstanceClass
 	spot, _ := instanceClass["spot"].(bool)

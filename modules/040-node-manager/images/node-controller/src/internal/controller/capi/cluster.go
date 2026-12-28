@@ -160,14 +160,17 @@ func (r *ClusterReconciler) Reconcile(ctx context.Context, _ ctrl.Request) (ctrl
 // ensureCloudClusters builds the CAPI scaffolding of every registered provider: a NodeGroup that
 // runs on one needs its Cluster, and the catalog is the only place that knows they exist.
 func (r *ClusterReconciler) ensureCloudClusters(ctx context.Context, clusterConfig common.ClusterConfiguration) error {
-	catalog, err := cloudprovider.GetCatalog(ctx, r.Client)
+	catalog, err := cloudprovider.GetCatalogWithSecrets(ctx, r.Client, cloudprovider.SecretReader{Reader: r.APIReader})
 	if err != nil {
 		return err
 	}
 
 	source := cloudprovider.Source{Reader: r.Client}
-	var errs []error
-	var rendered []providerClusterResources
+
+	var (
+		errs     []error
+		rendered []providerClusterResources
+	)
 	// Whether the desired set below names every provider there is. One that could not be read
 	// leaves it incomplete, and cleaning up against an incomplete set deletes live credentials.
 	complete := true
@@ -176,6 +179,23 @@ func (r *ClusterReconciler) ensureCloudClusters(ctx context.Context, clusterConf
 		if registration.IsStatic() || !registration.HasCAPI() {
 			continue
 		}
+
+		gate := cloudprovider.NewOperationGate(registration.Snapshot, cloudprovider.EngineCAPI)
+		if !gate.AllowCreateUpdate() {
+			complete = false
+
+			if gate.AllowCredentialsRepair() {
+				provider, err := source.LoadWithClusterConfiguration(ctx, registration, clusterConfig)
+				if err == nil {
+					err = RepairCredentialsOnly(ctx, r, source, provider)
+				}
+
+				errs = append(errs, err)
+			}
+
+			continue
+		}
+
 		if err := registration.ValidateCore(); err != nil {
 			errs = append(errs, err)
 			complete = false
@@ -252,8 +272,35 @@ func (r *ClusterReconciler) renderProviderClusterResources(
 	return providerClusterResources{credentials: credentials, infrastructure: infrastructure}, nil
 }
 
+func RepairCredentialsOnly(
+	ctx context.Context,
+	r *ClusterReconciler,
+	source cloudprovider.Source,
+	provider cloudprovider.Provider,
+) error {
+	inputs, err := source.LoadCAPIClusterInputs(ctx, provider)
+	if err != nil {
+		return err
+	}
+
+	renderData := provider.RenderData()
+	renderData.ControlPlane = r.controlPlaneEndpoints(ctx)
+
+	credentials, err := renderProviderCredentials(provider, inputs, renderData)
+	if err != nil || credentials == nil {
+		return err
+	}
+
+	if err := r.applyClusterObject(ctx, credentials); err != nil {
+		return fmt.Errorf("apply credentials Secret %s: %w", credentials.GetName(), err)
+	}
+
+	return nil
+}
+
 func (r *ClusterReconciler) applyProviderClusterResources(ctx context.Context, resources providerClusterResources) error {
 	var errs []error
+
 	if resources.credentials != nil {
 		if err := r.applyClusterObject(ctx, resources.credentials); err != nil {
 			errs = append(errs, fmt.Errorf("apply credentials Secret %s: %w", resources.credentials.GetName(), err))

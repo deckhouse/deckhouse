@@ -17,6 +17,9 @@ limitations under the License.
 package cloudprovider
 
 import (
+	"strings"
+
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -95,7 +98,7 @@ func newClusterTemplate(data []byte, registration Registration) (*ClusterTemplat
 		APIVersion: registration.CAPIClusterAPIVersion,
 	})
 	if err != nil {
-		return nil, err
+		return nil, wrapClusterTemplateError(err)
 	}
 	return &ClusterTemplate{contract: contract}, nil
 }
@@ -112,11 +115,19 @@ type CredentialsTemplate struct {
 func newCredentialsTemplate(data []byte) (*CredentialsTemplate, error) {
 	contract, err := cluster.ParseCredentials(data)
 	if err != nil {
-		return nil, err
+		return nil, wrapClusterTemplateError(err)
 	}
 	return &CredentialsTemplate{contract: contract}, nil
 }
 
 func (t *CredentialsTemplate) Render(data RenderData) (*corev1.Secret, error) {
 	return t.contract.Render(data.clusterData())
+}
+
+func wrapClusterTemplateError(err error) error {
+	if strings.Contains(err.Error(), "unsupported ") {
+		return WithReason(v1alpha1.ReasonUnsupportedContractVersion, err)
+	}
+
+	return WithReason(v1alpha1.ReasonInvalidTemplate, err)
 }

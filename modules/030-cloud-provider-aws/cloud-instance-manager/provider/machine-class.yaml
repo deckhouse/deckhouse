@@ -1,0 +1,66 @@
+apiVersion: machine.sapcloud.io/v1alpha1
+kind: AWSMachineClass
+metadata:
+  name: {{ .nodeGroup.name }}-{{ printf "%v%v" .Values.global.discovery.clusterUUID .zoneName | sha256sum | trunc 8 }}
+  namespace: d8-cloud-instance-manager
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+spec:
+  ami: {{ .nodeGroup.instanceClass.ami | default .provider.instances.ami | quote }}
+  region: {{ .provider.region | quote }}
+  machineType: {{ .nodeGroup.instanceClass.instanceType | quote }}
+  iam:
+    name: {{ .provider.instances.iamProfileName | quote }}
+  keyName: {{ .provider.keyName | quote }}
+  sourceDestCheck: false
+{{- if .provider.imdsv2 }}
+  metadataOptions:
+    httpEndpoint: enabled
+    httpTokens: required
+    httpPutResponseHopLimit: 1
+{{- end }}
+{{- if hasKey .nodeGroup.instanceClass "spot" }}
+  {{- if .nodeGroup.instanceClass.spot }}
+  spotPrice: ""
+  {{- end }}
+{{- end }}
+  networkInterfaces:
+  - subnetID: {{ index .provider.internal.zoneToSubnetIdMap .zoneName | quote }}
+    associatePublicIPAddress: {{ .provider.instances.associatePublicIPAddress }}
+    deleteOnTermination: true
+    securityGroupIDs:
+{{- $security_groups := list }}
+{{- if .provider.instances.additionalSecurityGroups }}
+  {{- $security_groups = concat $security_groups .provider.instances.additionalSecurityGroups }}
+{{- end }}
+{{- if .nodeGroup.instanceClass.additionalSecurityGroups }}
+  {{- $security_groups = concat $security_groups .nodeGroup.instanceClass.additionalSecurityGroups }}
+{{- end }}
+{{- range $security_groups | uniq }}
+    - {{ . | quote }}
+{{- end }}
+  useMachineNameAsNodeName: true
+  tags:
+    # This is mandatory as the safety controller uses this tag to identify VMs created by by this controller.
+    kubernetes.io/cluster/{{ .Values.global.discovery.clusterUUID }}: "1"
+    kubernetes.io/role/{{ .Values.global.discovery.clusterUUID }}: "1"
+{{ $effectiveAdditionalTags := dict }}
+{{- if .provider.tags }}
+  {{ $effectiveAdditionalTags = merge $effectiveAdditionalTags .provider.tags }}
+{{- end }}
+{{- if hasKey .nodeGroup.instanceClass "additionalTags" }}
+  {{-  $effectiveAdditionalTags = mergeOverwrite $effectiveAdditionalTags .nodeGroup.instanceClass.additionalTags }}
+{{- end }}
+{{- range $k, $v := $effectiveAdditionalTags }}
+    {{ $k }}: {{ $v | quote }}
+{{- end }}
+
+  blockDevices:
+  - ebs:
+      volumeSize: {{ .nodeGroup.instanceClass.diskSizeGb | default 20 }}
+      volumeType: {{ .nodeGroup.instanceClass.diskType | default "gp2" | quote }}
+{{- if .nodeGroup.instanceClass.iops }}
+      iops: {{ .nodeGroup.instanceClass.iops }}
+{{- end }}
+  secretRef:
+    namespace: d8-cloud-instance-manager
+    name: {{ .nodeGroup.name }}-{{ printf "%v%v" .Values.global.discovery.clusterUUID .zoneName | sha256sum | trunc 8 }}

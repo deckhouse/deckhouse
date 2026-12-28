@@ -50,6 +50,28 @@ func clusterInternalNetworkCIDRs(metaConfig *config.MetaConfig) ([]string, error
 		return staticInternalNetworkCIDRs(metaConfig)
 	}
 
+	if metaConfig.InfraProvider != nil && metaConfig.InfraProvider.Spec.Cluster != nil {
+		value, found, err := config.ProviderFieldValue(metaConfig, metaConfig.InfraProvider.Spec.Cluster.NodeNetwork)
+		if err != nil {
+			return nil, err
+		}
+
+		if !found {
+			return nil, nil
+		}
+
+		cidr, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("provider node network is not a string")
+		}
+
+		if cidr == "" {
+			return nil, nil
+		}
+
+		return []string{cidr}, nil
+	}
+
 	for _, path := range providerInternalNetworkCIDRKeys[metaConfig.ProviderName] {
 		cidr, err := providerConfigString(metaConfig.ProviderClusterConfig, path)
 		if err != nil {

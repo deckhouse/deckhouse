@@ -92,6 +92,118 @@ var _ = Describe("Module :: terraform-manager :: helm template :: in-cluster dhc
 	})
 })
 
+var _ = Describe("Module :: terraform-manager :: helm template :: InfraProvider rights", func() {
+	f := SetupHelmConfig(`{"terraformManager":{"autoConvergerEnabled":true,"autoConvergerPeriod":"1h","internal":{}}}`)
+
+	BeforeEach(func() {
+		f.ValuesSetFromYaml("global", globalValues)
+		f.ValuesSet("global.modulesImages", GetModulesImages())
+	})
+
+	It("lets in-cluster dhctl discover InfraProvider and resolve the active provider module", func() {
+		f.HelmRender()
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+		for _, name := range []string{"d8:terraform-manager:terraform-auto-converger", "d8:terraform-manager:terraform-state-exporter"} {
+			role := f.KubernetesGlobalResource("ClusterRole", name)
+			Expect(role.Exists()).To(BeTrue(), name)
+			rules := unmarshalPolicyRules(role.Field("rules").String())
+
+			infraProviders := policyRuleForResource(rules, "deckhouse.io", "infraproviders")
+			Expect(infraProviders).NotTo(BeNil(), name)
+			Expect(infraProviders.Verbs).To(ContainElements("get", "list", "watch"), name)
+
+			for _, resource := range []string{"modules", "modulepulloverrides", "moduleconfigs"} {
+				rule := policyRuleForResource(rules, "deckhouse.io", resource)
+				Expect(rule).NotTo(BeNil(), name)
+				Expect(rule.Verbs).To(ContainElement("get"), name)
+				Expect(rule.ResourceNames).To(ContainElement("cloud-provider-yandex"), name)
+			}
+
+			legacyInstanceClasses := policyRuleForResource(rules, "deckhouse.io", "yandexinstanceclasses")
+			Expect(legacyInstanceClasses).NotTo(BeNil(), name)
+			Expect(legacyInstanceClasses.Verbs).To(ContainElements("get", "list"), name)
+		}
+	})
+
+	It("grants both service accounts the explicit external provider parameters Secret reference", func() {
+		f.ValuesSet("global.clusterConfiguration.cloud.provider", "DVP")
+		f.HelmRender()
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+		for _, name := range []string{"terraform-auto-converger", "terraform-state-exporter"} {
+			roleName := "d8:terraform-manager:" + name
+			role := f.KubernetesResource("Role", "d8-cloud-provider-dvp", roleName)
+			Expect(role.Exists()).To(BeTrue(), name)
+			rule := policyRuleForResource(unmarshalPolicyRules(role.Field("rules").String()), "", "secrets")
+			Expect(rule).NotTo(BeNil(), name)
+			Expect(rule.Verbs).To(ContainElement("get"), name)
+			Expect(rule.ResourceNames).To(BeEmpty(), name)
+
+			binding := f.KubernetesResource("RoleBinding", "d8-cloud-provider-dvp", roleName)
+			Expect(binding.Exists()).To(BeTrue(), name)
+			Expect(binding.Field("roleRef.kind").String()).To(Equal("Role"), name)
+			Expect(binding.Field("roleRef.name").String()).To(Equal(roleName), name)
+			Expect(binding.Field("subjects.0.kind").String()).To(Equal("ServiceAccount"), name)
+			Expect(binding.Field("subjects.0.name").String()).To(Equal(name), name)
+			Expect(binding.Field("subjects.0.namespace").String()).To(Equal("d8-system"), name)
+		}
+
+		for _, name := range []string{"d8:terraform-manager:terraform-auto-converger", "d8:terraform-manager:terraform-state-exporter"} {
+			role := f.KubernetesGlobalResource("ClusterRole", name)
+
+			rules := unmarshalPolicyRules(role.Field("rules").String())
+			for _, resource := range []string{"modules", "modulepulloverrides"} {
+				rule := policyRuleForResource(rules, "deckhouse.io", resource)
+				Expect(rule).NotTo(BeNil(), name)
+				Expect(rule.Verbs).To(ContainElement("get"), name)
+				Expect(rule.ResourceNames).To(ConsistOf("cloud-provider-dvp"), name)
+			}
+
+			moduleConfig := policyRuleForResource(rules, "deckhouse.io", "moduleconfigs")
+			Expect(moduleConfig).NotTo(BeNil(), name)
+			Expect(moduleConfig.Verbs).To(ContainElement("get"), name)
+			Expect(moduleConfig.ResourceNames).To(ConsistOf("cloud-provider-dvp", "global", "control-plane-manager"), name)
+		}
+	})
+
+	It("binds provider-supplied InstanceClass rules without removing legacy access", func() {
+		f.HelmRender()
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+		for _, name := range []string{"terraform-auto-converger", "terraform-state-exporter"} {
+			roleName := "d8:terraform-manager:" + name + ":aggregated-role"
+			role := f.KubernetesGlobalResource("ClusterRole", roleName)
+			Expect(role.Exists()).To(BeTrue(), name)
+			Expect(role.Field("aggregationRule.clusterRoleSelectors.0.matchLabels").String()).To(MatchJSON(`{"terraform-manager.deckhouse.io/aggregate-to-`+name+`":"true"}`), name)
+
+			binding := f.KubernetesGlobalResource("ClusterRoleBinding", roleName)
+			Expect(binding.Exists()).To(BeTrue(), name)
+			Expect(binding.Field("roleRef.name").String()).To(Equal(roleName), name)
+			Expect(binding.Field("subjects.0.kind").String()).To(Equal("ServiceAccount"), name)
+			Expect(binding.Field("subjects.0.name").String()).To(Equal(name), name)
+			Expect(binding.Field("subjects.0.namespace").String()).To(Equal("d8-system"), name)
+		}
+	})
+})
+
+func unmarshalPolicyRules(raw string) []rbacv1.PolicyRule {
+	var rules []rbacv1.PolicyRule
+	Expect(json.Unmarshal([]byte(raw), &rules)).To(Succeed())
+
+	return rules
+}
+
+func policyRuleForResource(rules []rbacv1.PolicyRule, apiGroup, resource string) *rbacv1.PolicyRule {
+	for i := range rules {
+		if slices.Contains(rules[i].APIGroups, apiGroup) && slices.Contains(rules[i].Resources, resource) {
+			return &rules[i]
+		}
+	}
+
+	return nil
+}
+
 var _ = Describe("Module :: terraform-manager :: helm template :: provider images", func() {
 	f := SetupHelmConfig(`{"terraformManager":{"autoConvergerEnabled":true,"autoConvergerPeriod":"1h","internal":{}}}`)
 

@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,6 +29,9 @@ import (
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
@@ -703,4 +707,82 @@ func TestRequireControlPlaneSpec(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestParseMetaConfig_DestroyRetriesOfflineWithLocalCandi(t *testing.T) {
+	ctx := t.Context()
+	globalOptions := tests.GlobalOptions(t)
+	store := config.NewSchemaStore(globalOptions)
+	providerSchema := filepath.Join(tests.RequireProviderCandiDir(t, "vcd"), "openapi", "cluster_configuration.yaml")
+	require.NoError(t, store.UploadByPath(providerSchema))
+
+	globalOptions.CandiDir = t.TempDir()
+	localSchema := filepath.Join(globalOptions.CandiDir, "cloud-providers", "vcd", "openapi", "cluster_configuration.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(localSchema), 0o755))
+	require.NoError(t, os.Symlink(providerSchema, localSchema))
+	t.Setenv(digests.ImagesDigestsFileEnv, filepath.Join(t.TempDir(), "no-digests.json"))
+
+	kubeCl := client.NewFakeKubernetesClient()
+	seedModuleConfig(t, kubeCl, "global", 2, map[string]any{"prefix": "cached-prefix"})
+	seedModuleConfig(t, kubeCl, "control-plane-manager", 3, map[string]any{
+		"network": map[string]any{"podSubnetCIDR": "10.11.0.0/16", "serviceSubnetCIDR": "10.22.0.0/16"},
+	})
+	moduleConfigs, err := config.LoadClusterSettingsModuleConfigs(ctx, kubeCl)
+	require.NoError(t, err)
+
+	stateCache := newStateWithUUID(t)
+	require.NoError(t, stateCache.SaveStruct(ctx, clusterSettingsModuleConfigsCacheKey, moduleConfigs))
+	params := NewCommanderModeParams([]byte(strings.ReplaceAll(clusterConfigNoPrefixYAML, "Yandex", "VCD")), []byte(`apiVersion: deckhouse.io/v1
+kind: VCDClusterConfiguration
+layout: Standard
+provider:
+  server: https://vcd.example.com
+  username: test
+  password: dh-test-secret-0123456789abcdef
+sshPublicKey: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl test@example
+organization: test
+virtualDataCenter: test
+virtualApplicationName: test
+mainNetwork: test
+internalNetworkCIDR: 192.168.199.0/24
+masterNodeGroup:
+  replicas: 1
+  instanceClass:
+    storageProfile: test
+    sizingPolicy: test
+    template: test
+    mainNetworkIPAddresses: [192.168.199.2]
+`))
+
+	kubeCl.Dynamic().(*dynamicfake.FakeDynamicClient).PrependReactor("get", config.ModuleGVR.Resource,
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("kubernetes API is unreachable")
+		})
+
+	for _, tc := range []struct {
+		name   string
+		getter config.KubeClientGetter
+	}{
+		{name: "client unavailable", getter: noAPIGetter},
+		{name: "module GET fails", getter: getterFor(kubeCl)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metaConfig, err := ParseMetaConfig(t.Context(), stateCache, params, infrastructureprovider.DhctlOperationDestroy, tc.getter, globalOptions)
+			require.NoError(t, err)
+			require.Empty(t, metaConfig.ProviderBundleDir)
+			require.Equal(t, "cached-prefix", metaConfig.ClusterPrefix)
+			require.Equal(t, "10.11.0.0/16", metaConfig.Network().PodSubnetCIDR)
+
+			recorded, err := stateCache.InCache(t.Context(), providerBundleDigestCacheKey)
+			require.NoError(t, err)
+			require.False(t, recorded)
+		})
+	}
+
+	_, err = ParseMetaConfig(ctx, stateCache, params, infrastructureprovider.DhctlOperationConverge, noAPIGetter, globalOptions)
+	require.ErrorContains(t, err, "ensure provider bundle from cluster")
+
+	require.NoError(t, stateCache.Save(ctx, providerBundleDigestCacheKey, []byte(tests.StubBundleDigest())))
+	_, err = ParseMetaConfig(ctx, stateCache, params, infrastructureprovider.DhctlOperationDestroy, noAPIGetter, globalOptions)
+	require.ErrorContains(t, err, "use provider bundle recorded in state cache")
 }

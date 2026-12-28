@@ -215,6 +215,7 @@ func CheckBaseInfrastructurePipeline(
 	r RunnerInterface,
 	name string,
 	globalOptions *options.GlobalOptions,
+	providerBundleDir string,
 ) (int, plan.Plan, *BaseInfrastructureDestructiveChanges, error) {
 	isChange := plan.HasNoChanges
 
@@ -249,7 +250,7 @@ func CheckBaseInfrastructurePipeline(
 			return nil
 		}
 
-		info, err := GetBaseInfraResult(ctx, r, globalOptions)
+		info, err := GetBaseInfraResultWithProviderBundle(ctx, r, globalOptions, providerBundleDir)
 		if err != nil {
 			isChange = plan.HasDestructiveChanges
 			getOrCreateDestructiveChanges().OutputBrokenReason = err.Error()
@@ -329,13 +330,18 @@ func DestroyPipeline(ctx context.Context, r RunnerInterface, name string) error 
 }
 
 func GetBaseInfraResult(ctx context.Context, r RunnerInterface, globalOptions *options.GlobalOptions) (*PipelineOutputs, error) {
+	return GetBaseInfraResultWithProviderBundle(ctx, r, globalOptions, "")
+}
+
+func GetBaseInfraResultWithProviderBundle(ctx context.Context, r RunnerInterface, globalOptions *options.GlobalOptions, providerBundleDir string) (*PipelineOutputs, error) {
 	cloudDiscovery, err := r.GetInfrastructureOutput(ctx, "cloud_discovery_data")
 	if err != nil {
 		return nil, err
 	}
 
 	schemaStore := config.NewSchemaStore(globalOptions)
-	_, err = schemaStore.Validate(ctx, &cloudDiscovery)
+
+	_, err = schemaStore.Validate(ctx, &cloudDiscovery, config.ValidateOptionProviderBundleDir(providerBundleDir))
 	if err != nil {
 		return nil, fmt.Errorf("validate cloud_discovery_data: %v", err)
 	}

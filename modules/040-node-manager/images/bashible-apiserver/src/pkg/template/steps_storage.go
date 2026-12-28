@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/flant/kube-client/client"
 	"github.com/mitchellh/copystructure"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -48,6 +49,10 @@ type StepsStorage struct {
 	emitter               changesEmitter
 
 	cloudProviderStepSecrets  map[string]cloudProviderStepsSecret
+	infraProviderStepSecrets  map[string]infraProviderStepsSecret
+	infraProviderSeq          uint64
+	infraProviderClient       client.Client
+	infraProviderCtx          context.Context
 	cloudProviderStepsChanged chan struct{}
 }
 
@@ -72,6 +77,7 @@ func NewStepsStorage(ctx context.Context, rootDir string, ngConfigFactory dynami
 		nodeGroupConfigurationsQueue: make(chan nodeConfigurationQueueAction, 100),
 		configurationsChanged:        make(chan struct{}, 1),
 		cloudProviderStepSecrets:     make(map[string]cloudProviderStepsSecret),
+		infraProviderStepSecrets:     make(map[string]infraProviderStepsSecret),
 		cloudProviderStepsChanged:    make(chan struct{}, 1),
 	}
 

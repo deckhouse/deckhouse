@@ -22,6 +22,7 @@ import (
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"github.com/google/uuid"
 
+	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/global"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure"
@@ -545,7 +546,11 @@ func (r *runner) updateClusterState(ctx *convergecontext.Context, metaConfig *co
 			return err
 		}
 
-		outputs, err := infrastructure.ApplyPipeline(ctx.Ctx(), baseRunner, "Kubernetes cluster", r.switcher.GetGlobalOptions(), infrastructure.GetBaseInfraResult)
+		//nolint:contextcheck // ctx.Ctx() is the inherited converge operation context.
+		outputs, err := infrastructure.ApplyPipeline(ctx.Ctx(), baseRunner, "Kubernetes cluster", r.switcher.GetGlobalOptions(),
+			func(ctx gocontext.Context, runner infrastructure.RunnerInterface, globalOptions *options.GlobalOptions) (*infrastructure.PipelineOutputs, error) {
+				return infrastructure.GetBaseInfraResultWithProviderBundle(ctx, runner, globalOptions, metaConfig.ProviderBundleDir)
+			})
 		if err != nil {
 			return err
 		}

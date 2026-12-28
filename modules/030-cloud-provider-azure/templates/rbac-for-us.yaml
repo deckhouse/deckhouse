@@ -1,0 +1,99 @@
+{{- if has "deckhouse.io/v1alpha1/InfraProvider" (dig "discovery" "apiVersions" (list) .Values.global) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: d8:cloud-provider-azure:node-controller
+  namespace: d8-cloud-provider-azure
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames:
+  - d8-cloud-provider-azure-parameters
+  - d8-cloud-provider-azure-mcm
+  - d8-cloud-provider-azure-bashible
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: d8:cloud-provider-azure:node-controller
+  namespace: d8-cloud-provider-azure
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: d8:cloud-provider-azure:node-controller
+subjects:
+- kind: ServiceAccount
+  name: node-controller
+  namespace: d8-cloud-instance-manager
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: d8:cloud-provider-azure:bashible-apiserver
+  namespace: d8-cloud-provider-azure
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames:
+  - d8-cloud-provider-azure-bashible
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: d8:cloud-provider-azure:bashible-apiserver
+  namespace: d8-cloud-provider-azure
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: d8:cloud-provider-azure:bashible-apiserver
+subjects:
+- kind: ServiceAccount
+  name: bashible-apiserver
+  namespace: d8-cloud-instance-manager
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:cloud-provider-azure:infra-provider-instance-class
+  {{- include "helm_lib_module_labels" (list . (dict
+    "terraform-manager.deckhouse.io/aggregate-to-terraform-auto-converger" "true"
+    "terraform-manager.deckhouse.io/aggregate-to-terraform-state-exporter" "true"
+    "node-manager.deckhouse.io/aggregate-to-node-controller" "true"
+    "node-manager.deckhouse.io/aggregate-to-cluster-autoscaler" "true"
+    )) | nindent 2 }}
+rules:
+- apiGroups: ["deckhouse.io"]
+  resources: ["azureinstanceclasses"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:cloud-provider-azure:infra-provider-node-controller
+  {{- include "helm_lib_module_labels" (list . (dict
+    "node-manager.deckhouse.io/aggregate-to-node-controller" "true"
+    )) | nindent 2 }}
+rules:
+- apiGroups: ["machine.sapcloud.io"]
+  resources: ["azuremachineclasses"]
+  verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:cloud-provider-azure:infra-provider-cluster-autoscaler
+  {{- include "helm_lib_module_labels" (list . (dict
+    "node-manager.deckhouse.io/aggregate-to-cluster-autoscaler-namespaced" "true"
+    )) | nindent 2 }}
+rules:
+- apiGroups: ["machine.sapcloud.io"]
+  resources: ["azuremachineclasses"]
+  verbs: ["get", "list", "watch"]
+{{- end }}

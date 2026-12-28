@@ -18,6 +18,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -26,10 +27,13 @@ import (
 	"sync"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/cloud"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/cloud/settings"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/cloud/vmresource"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 )
 
 const (
@@ -54,16 +58,22 @@ var (
 	candiStoreCache = make(map[string]versionsFile)
 )
 
-// loadOrGetStore builds the provider settings store: candi's providers plus the one whose bundle is
-// unpacked in bundleDir. Only the candi file is cached; the bundle is merged on every call.
-func loadOrGetStore(ctx context.Context, infraVersionsFile, bundleDir string) (settingsStore, error) {
+// loadOrGetStore builds provider settings from candi, local provider.yaml files, and the pinned bundle.
+// Only the candi file is cached; local and pinned settings are merged on every call.
+func loadOrGetStore(ctx context.Context, infraVersionsFile, cloudProviderDir, bundleDir string) (settingsStore, error) {
 	candi, err := loadCandiVersions(ctx, infraVersionsFile)
 	if err != nil {
 		return nil, err
 	}
 
 	store := maps.Clone(candi.providers)
-	if err := mergeBundleSettings(ctx, store, bundleDir, candi.tools); err != nil {
+	if bundleDir == "" {
+		if err := mergeLocalProviderSettings(store, cloudProviderDir, candi.tools); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := mergeBundleSettings(ctx, store, cloudProviderDir, bundleDir, candi.tools); err != nil {
 		return nil, err
 	}
 
@@ -115,6 +125,10 @@ func (p *SettingsProvider) GetSettings(_ context.Context, provider string, _ clo
 	set, ok := p.store[provider]
 	if !ok {
 		return nil, fmt.Errorf("CloudProviderSettings not found for provider %s", provider)
+	}
+
+	if set.LoadError != nil {
+		return nil, set.LoadError
 	}
 
 	return set, nil
@@ -220,17 +234,26 @@ func parseProvider(entry json.RawMessage, tools toolVersions) (*settings.Simple,
 // provider's settings. The rules (which manifest a VM change touches) live next
 // to the bundle's terraform_versions.yml, and every external bundle must carry
 // them.
+var errPlanRulesMissing = errors.New("plan_rules.yml with vmResource is missing")
+
 func attachBundlePlanRules(filename string, providers settingsStore) error {
-	planRule, err := loadPlanRules(filename)
+	planRule, found, err := loadPlanRules(filename)
 	if err != nil {
 		return err
 	}
+
+	if !found {
+		return fmt.Errorf("provider bundle %s: %w", filename, errPlanRulesMissing)
+	}
+
 	if planRule == nil {
-		return fmt.Errorf("provider bundle %s is missing plan_rules.yml with vmResource", filename)
+		return fmt.Errorf("provider bundle %s has plan_rules.yml without vmResource", filename)
 	}
 
 	for cloudName, set := range providers {
 		set.VMResourceVal = planRule
+
+		set.VMResourcesVal = []*vmresource.Rule{set.VMResourceVal}
 		if err := set.Validate(false); err != nil {
 			return fmt.Errorf("validate provider %s after plan_rules merge: %w", cloudName, err)
 		}
@@ -239,15 +262,36 @@ func attachBundlePlanRules(filename string, providers settingsStore) error {
 	return nil
 }
 
-// mergeBundleSettings adds the settings of the provider whose bundle is unpacked in bundleDir when
-// the candi image does not ship it, like DVP. A provider candi knows keeps its candi settings.
-func mergeBundleSettings(ctx context.Context, store settingsStore, bundleDir string, inherited toolVersions) error {
+// mergeBundleSettings makes a pinned bundle authoritative, including for providers also present in candi.
+func mergeBundleSettings(ctx context.Context, store settingsStore, cloudProviderDir, bundleDir string, inherited toolVersions) error {
 	if bundleDir == "" {
 		return nil
 	}
 
-	filename := filepath.Join(bundleDir, terraformManagerDir, versionFile)
+	candiRoot, artifactsRoot, err := providerdir.ResolveBundleRoots(bundleDir)
+	if err != nil {
+		return err
+	}
 
+	provider, found, err := providerdir.LoadProviderYAML(candiRoot)
+	if err != nil {
+		return err
+	}
+
+	if found {
+		set, err := settingsFromInfraProvider(provider, inherited)
+		if err != nil {
+			return fmt.Errorf("load provider bundle settings: %w", err)
+		}
+
+		store[set.CloudName()] = set
+
+		dhlog.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("Provider settings taken from %s", filepath.Join(candiRoot, "provider.yaml")))
+
+		return nil
+	}
+
+	filename := filepath.Join(artifactsRoot, versionFile)
 	bundle, err := loadVersionsFile(ctx, filename, inherited)
 	if err != nil {
 		return fmt.Errorf("load provider bundle settings: %w", err)
@@ -256,20 +300,136 @@ func mergeBundleSettings(ctx context.Context, store settingsStore, bundleDir str
 		return fmt.Errorf("provider bundle %s must describe exactly one provider, got %d", filename, len(bundle.providers))
 	}
 
-	maps.DeleteFunc(bundle.providers, func(cloudName string, _ *settings.Simple) bool {
-		_, known := store[cloudName]
-		return known
-	})
-	if len(bundle.providers) == 0 {
-		return nil
-	}
-
 	if err := attachBundlePlanRules(filename, bundle.providers); err != nil {
-		return fmt.Errorf("load provider bundle settings: %w", err)
+		if !errors.Is(err, errPlanRulesMissing) || !legacyInTreeBundle(cloudProviderDir, bundle.providers) {
+			return fmt.Errorf("load provider bundle settings: %w", err)
+		}
+
+		for _, set := range bundle.providers {
+			set.VMResourceVal = &vmresource.Rule{Type: set.VMResourceType()}
+			set.VMResourcesVal = []*vmresource.Rule{set.VMResourceVal}
+		}
 	}
 
 	dhlog.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("Provider settings taken from bundle %s", filename))
 	maps.Copy(store, bundle.providers)
 
 	return nil
+}
+
+func legacyInTreeBundle(cloudProviderDir string, providers settingsStore) bool {
+	for cloudName := range providers {
+		stat, err := os.Stat(filepath.Join(cloudProviderDir, cloudName))
+		return err == nil && stat.IsDir()
+	}
+
+	return false
+}
+
+func mergeLocalProviderSettings(store settingsStore, cloudProviderDir string, inherited toolVersions) error {
+	if cloudProviderDir == "" {
+		return nil
+	}
+
+	entries, err := os.ReadDir(cloudProviderDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("read cloud providers dir: %w", err)
+	}
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
+		provider, found, err := providerdir.LoadProviderYAML(filepath.Join(cloudProviderDir, entry.Name()))
+		if err != nil {
+			store[strings.ToLower(entry.Name())] = &settings.Simple{LoadError: fmt.Errorf("load local provider settings for %s: %w", entry.Name(), err)}
+			continue
+		}
+
+		if !found {
+			continue
+		}
+
+		if provider.Spec.Cluster == nil || provider.Spec.Cluster.Terraform == nil {
+			store[strings.ToLower(entry.Name())] = &settings.Simple{LoadError: fmt.Errorf("local provider %s provider.yaml has no spec.cluster.terraform settings", entry.Name())}
+			continue
+		}
+
+		set, err := settingsFromInfraProvider(provider, inherited)
+		if err != nil {
+			store[strings.ToLower(entry.Name())] = &settings.Simple{LoadError: fmt.Errorf("load local provider settings for %s: %w", entry.Name(), err)}
+			continue
+		}
+
+		store[set.CloudName()] = set
+	}
+
+	return nil
+}
+
+func settingsFromInfraProvider(provider *v1alpha1.InfraProvider, inherited toolVersions) (*settings.Simple, error) {
+	if provider.Spec.Cluster == nil || provider.Spec.Cluster.Terraform == nil {
+		return nil, fmt.Errorf("provider %s has no spec.cluster.terraform settings", provider.Name)
+	}
+
+	terraform := provider.Spec.Cluster.Terraform
+	sourceBinary, binaryName := terraformBinaryNames(terraform)
+
+	versions := make([]string, 0, len(terraform.Versions))
+	for _, version := range terraform.Versions {
+		versions = append(versions, version.Version)
+	}
+
+	rules := make([]*vmresource.Rule, 0, len(provider.Spec.Cluster.VMResources))
+	for _, resource := range provider.Spec.Cluster.VMResources {
+		rule := &vmresource.Rule{Type: resource.Type}
+		if resource.FieldEquals != nil {
+			rule.FieldEquals = &vmresource.FieldEquals{Path: resource.FieldEquals.Path}
+			if resource.FieldEquals.Value != nil {
+				rule.FieldEquals.Value = *resource.FieldEquals.Value
+			}
+		}
+
+		rules = append(rules, rule)
+	}
+
+	if len(rules) == 0 {
+		return nil, fmt.Errorf("provider %s has no spec.cluster.vmResources settings", provider.Name)
+	}
+
+	set := &settings.Simple{
+		NamespaceVal:         new(terraform.Namespace),
+		TypeVal:              new(terraform.Type),
+		CloudNameVal:         new(strings.ToLower(provider.Name)),
+		VersionsVal:          new(versions),
+		DestinationBinaryVal: new(binaryName),
+		SourceBinaryVal:      new(sourceBinary),
+		VMResourceTypeVal:    new(rules[0].Type),
+		UseOpenTofuVal:       new(terraform.Tool == v1alpha1.TerraformToolOpenTofu),
+		VMResourceVal:        rules[0],
+		VMResourcesVal:       rules,
+	}
+
+	set.InfrastructureVersionVal = new(inherited.terraform)
+	if set.UseOpenTofu() {
+		set.InfrastructureVersionVal = new(inherited.opentofu)
+	}
+
+	if err := set.ValidateDescriptor(); err != nil {
+		return nil, err
+	}
+
+	return set, nil
+}
+
+func terraformBinaryNames(terraform *v1alpha1.TerraformSpec) (string, string) {
+	binaryName := cmp.Or(terraform.BinaryName, terraform.SourceBinaryName, "terraform-provider-"+terraform.Type)
+	sourceBinary := cmp.Or(terraform.SourceBinaryName, binaryName)
+
+	return sourceBinary, binaryName
 }

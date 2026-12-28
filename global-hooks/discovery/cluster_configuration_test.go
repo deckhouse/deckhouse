@@ -15,6 +15,7 @@
 package hooks
 
 import (
+	"github.com/flant/addon-operator/pkg/values/validation"
 	_ "github.com/flant/addon-operator/sdk"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -115,6 +116,40 @@ var _ = Describe("Global hooks :: discovery/clusterConfiguration ::", func() {
 
 				Expect(f.ValuesGet("global.clusterConfiguration").Exists()).To(Not(BeTrue()))
 			})
+		})
+	})
+
+	Context("Cluster has a bundle-only cloud provider", func() {
+		globalSchemaStorage := f.ValuesValidator.GlobalSchemaStorage
+
+		BeforeEach(func() {
+			schemaStorage, err := validation.NewSchemaStorage(nil, nil)
+			Expect(err).NotTo(HaveOccurred())
+
+			f.ValuesValidator.GlobalSchemaStorage = schemaStorage
+			f.BindingContexts.Set(f.KubeStateSetAndWaitForBindingContexts(clusterConfigurationSecret(`
+apiVersion: deckhouse.io/v1
+kind: ClusterConfiguration
+clusterType: Cloud
+cloud:
+  provider: Selectel
+  prefix: selectel-test
+podSubnetCIDR: 10.111.0.0/16
+podSubnetNodeCIDRPrefix: "24"
+serviceSubnetCIDR: 10.222.0.0/16
+kubernetesVersion: "1.33"
+clusterDomain: "test.local"
+`), 1))
+			f.RunHook()
+		})
+
+		AfterEach(func() {
+			f.ValuesValidator.GlobalSchemaStorage = globalSchemaStorage
+		})
+
+		It("discovers ClusterConfiguration without a local provider bundle", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("global.clusterConfiguration.cloud.provider").String()).To(Equal("Selectel"))
 		})
 	})
 

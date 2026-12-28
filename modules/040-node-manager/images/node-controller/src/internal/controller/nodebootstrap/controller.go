@@ -44,6 +44,9 @@ import (
 	bootstrapv1alpha1 "github.com/deckhouse/node-controller/api/bootstrap.deckhouse.io/v1alpha1"
 	capiv1beta2 "github.com/deckhouse/node-controller/api/cluster.x-k8s.io/v1beta2"
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
+	"github.com/deckhouse/node-controller/internal/bootstrap"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
+	nodecommon "github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/register"
 )
 
@@ -201,6 +204,28 @@ func (r *Reconciler) ensureBootstrapData(ctx context.Context, config *bootstrapv
 		return ctrl.Result{}, r.ensureStatus(ctx, config, secretName)
 	}
 
+	provider, err := cloudprovider.RegistrationForNodeGroupWithSecrets(ctx, r.Client,
+		cloudprovider.SecretReader{Reader: r.reader}, ng)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("resolve the cloud provider of %s: %w", ng.Name, err)
+	}
+
+	gate := cloudprovider.NewOperationGate(provider.Snapshot, cloudprovider.EngineCAPI)
+	if !gate.AllowCreateUpdate() {
+		if !rendered {
+			return ctrl.Result{RequeueAfter: bootstrapRefreshInterval}, r.notReady(ctx, config, reasonRenderFailed,
+				"provider operation gate blocks rendering new bootstrap data")
+		}
+
+		if gate.AllowCredentialsRepair() {
+			if err := r.renewBootstrapToken(ctx, ng.Name, existing); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+
+		return ctrl.Result{RequeueAfter: bootstrapRefreshInterval}, r.ensureStatus(ctx, config, secretName)
+	}
+
 	userdata, err := renderBootstrapData(ctx, r.Client, r.reader, ng, machine.Name)
 	if err != nil {
 		// The CA, token or digests may not be published yet; requeue with backoff.
@@ -239,6 +264,30 @@ func (r *Reconciler) ensureBootstrapData(ctx context.Context, config *bootstrapv
 	// Nothing watches the group's token secret, so the refresh has to be driven
 	// by the clock until the node shows up.
 	return ctrl.Result{RequeueAfter: bootstrapRefreshInterval}, nil
+}
+
+func (r *Reconciler) renewBootstrapToken(ctx context.Context, ngName string, secret *corev1.Secret) error {
+	tokens, err := nodecommon.BootstrapTokens(ctx, r.reader)
+	if err != nil {
+		return err
+	}
+
+	token := tokens[ngName]
+	if token == "" {
+		return fmt.Errorf("no valid bootstrap token for NodeGroup %s", ngName)
+	}
+
+	updated, changed := bootstrap.RenewBootstrapToken(secret.Data[secretValueKey], token)
+	if !changed {
+		return nil
+	}
+
+	secret.Data[secretValueKey] = updated
+	if err := r.Client.Update(ctx, secret); err != nil {
+		return fmt.Errorf("renew bootstrap token in Secret %s: %w", secret.Name, err)
+	}
+
+	return nil
 }
 
 // ownerMachine returns the Machine that controls the config, or nil when the

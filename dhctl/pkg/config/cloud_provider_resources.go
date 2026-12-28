@@ -16,14 +16,18 @@ package config
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	libdhctlyaml "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/yaml"
 	yamlvalidation "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/yaml/validation"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 
 	validatev1 "github.com/deckhouse/deckhouse/go_lib/dhctl-provider-protocol/api/validate/v1"
+
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 )
 
 const (
@@ -60,6 +64,10 @@ func IsCloudPermanentNodeGroup(obj map[string]interface{}) bool {
 // ParseResourcesYAML extracts CloudPermanent NodeGroups, instance classes and
 // credential Secrets from a multi-document YAML string.
 func ParseResourcesYAML(resourcesYAML string) (*validatev1.CloudProviderVars, error) {
+	return parseResourcesYAML(resourcesYAML, nil)
+}
+
+func parseResourcesYAML(resourcesYAML string, provider *v1alpha1.InfraProvider) (*validatev1.CloudProviderVars, error) {
 	cv := &validatev1.CloudProviderVars{}
 	if strings.TrimSpace(resourcesYAML) == "" {
 		return cv, nil
@@ -95,7 +103,7 @@ func ParseResourcesYAML(resourcesYAML string) (*validatev1.CloudProviderVars, er
 				}
 			}
 
-		case strings.HasSuffix(index.Kind, instanceClassKindSuffix) && index.Group() == instanceClassAPIGroup:
+		case isProviderInstanceClass(index, provider):
 			name, _, _ := unstructured.NestedString(obj, "metadata", "name")
 			if name != "" {
 				if cv.InstanceClasses == nil {
@@ -119,4 +127,14 @@ func ParseResourcesYAML(resourcesYAML string) (*validatev1.CloudProviderVars, er
 	}
 
 	return cv, nil
+}
+
+func isProviderInstanceClass(index *yamlvalidation.SchemaIndex, provider *v1alpha1.InfraProvider) bool {
+	if provider == nil {
+		return strings.HasSuffix(index.Kind, instanceClassKindSuffix) && index.Group() == instanceClassAPIGroup
+	}
+
+	class := provider.Spec.Machines.InstanceClass
+
+	return index.Kind == class.Kind && slices.Contains(providerdir.InstanceClassAPIVersions(class.APIVersion), index.Version)
 }

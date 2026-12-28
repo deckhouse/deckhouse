@@ -29,12 +29,16 @@ import (
 	"strconv"
 	"strings"
 
+	infrav1alpha1 "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/normalize"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -42,6 +46,7 @@ import (
 
 	deckhousev1alpha1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha1"
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	"github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/network"
 )
@@ -214,6 +219,19 @@ func (s *sourceReader) readInternalNetworkCIDRs(ctx context.Context) ([]string, 
 		return nil, fmt.Errorf("read the internal networks of %s/%s: %w", kubeSystemNS, staticConfigSecretName, err)
 	}
 
+	providerCIDR, moduleConfigSelected, err := s.infraProviderNetworkCIDR(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if moduleConfigSelected {
+		if providerCIDR == "" {
+			return cidrs, nil
+		}
+
+		return append(cidrs, providerCIDR), nil
+	}
+
 	provider, err := s.readConfigurationSecret(ctx, kubeSystemNS, providerConfigSecretName, providerConfigKey)
 	if err != nil {
 		return nil, err
@@ -226,6 +244,142 @@ func (s *sourceReader) readInternalNetworkCIDRs(ctx context.Context) ([]string, 
 		return cidrs, nil
 	}
 	return append(cidrs, cidr), nil
+}
+
+func (s *sourceReader) infraProviderNetworkCIDR(ctx context.Context) (string, bool, error) {
+	providers := &unstructured.UnstructuredList{}
+	providers.SetGroupVersionKind(schema.GroupVersionKind{Group: "deckhouse.io", Version: "v1alpha1", Kind: "InfraProviderList"})
+
+	if err := s.Reader.List(ctx, providers); err != nil {
+		if apimeta.IsNoMatchError(err) || runtime.IsNotRegisteredError(err) {
+			return "", false, nil
+		}
+
+		return "", false, fmt.Errorf("list InfraProviders: %w", err)
+	}
+
+	if len(providers.Items) == 0 {
+		return "", false, nil
+	}
+
+	incumbent := 0
+
+	for i := 1; i < len(providers.Items); i++ {
+		candidateTime := providers.Items[i].GetCreationTimestamp()
+
+		incumbentTime := providers.Items[incumbent].GetCreationTimestamp()
+		if candidateTime.Before(&incumbentTime) ||
+			(candidateTime.Equal(&incumbentTime) && providers.Items[i].GetName() < providers.Items[incumbent].GetName()) {
+			incumbent = i
+		}
+	}
+
+	providerDocument := &infrav1alpha1.InfraProvider{}
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(providers.Items[incumbent].Object, providerDocument); err != nil {
+		return "", false, fmt.Errorf("decode InfraProvider: %w", err)
+	}
+
+	condition := apimeta.FindStatusCondition(providerDocument.Status.Conditions, infrav1alpha1.ConditionAccepted)
+	if condition == nil {
+		return "", false, nil
+	}
+
+	if condition.Status == metav1.ConditionFalse && condition.ObservedGeneration == providerDocument.Generation &&
+		condition.Reason == "ModuleDowngraded" {
+		return "", false, nil
+	}
+
+	if condition.Status != metav1.ConditionTrue || condition.ObservedGeneration != providerDocument.Generation {
+		return "", false, fmt.Errorf("InfraProvider %s is not Accepted at its current generation", providerDocument.Name)
+	}
+
+	provider, _, err := normalize.NormalizeForRuntime(providerDocument)
+	if err != nil {
+		return "", false, fmt.Errorf("normalize InfraProvider: %w", err)
+	}
+
+	ref := provider.Spec.Machines.ParametersRef
+	if ref == nil {
+		return "", false, fmt.Errorf("InfraProvider %s has no parametersRef", provider.Name)
+	}
+
+	parameters, err := (cloudprovider.SecretReader{Reader: s.Reader}).GetProviderSecret(ctx, provider.Name, ref.Namespace, ref.Name)
+	if err != nil {
+		return "", false, err
+	}
+
+	if string(parameters.Data[infrav1alpha1.SecretKeyConfigSource]) != "moduleConfig" {
+		return "", false, nil
+	}
+
+	if provider.Spec.Configuration == nil || provider.Spec.Configuration.ModuleConfig == nil || provider.Spec.Cluster == nil {
+		return "", false, fmt.Errorf("InfraProvider %s selects moduleConfig without its ModuleConfig or cluster contract", provider.Name)
+	}
+
+	moduleConfigName := provider.Spec.Configuration.ModuleConfig.Name
+	moduleConfig := &unstructured.Unstructured{}
+	moduleConfig.SetGroupVersionKind(network.ModuleConfigGVK())
+
+	if err := s.Reader.Get(ctx, types.NamespacedName{Name: moduleConfigName}, moduleConfig); err != nil {
+		return "", false, fmt.Errorf("read provider ModuleConfig %s: %w", moduleConfigName, err)
+	}
+
+	enabled, _, err := unstructured.NestedBool(moduleConfig.Object, "spec", "enabled")
+	if err != nil {
+		return "", false, fmt.Errorf("read provider ModuleConfig %s enabled: %w", moduleConfigName, err)
+	}
+
+	if !enabled {
+		return "", false, fmt.Errorf("provider ModuleConfig %s is not enabled", moduleConfigName)
+	}
+
+	root, found, err := unstructured.NestedMap(moduleConfig.Object, "spec", "settings", "nodes", "parameters")
+	if err != nil {
+		return "", false, fmt.Errorf("read provider ModuleConfig %s node parameters: %w", moduleConfigName, err)
+	}
+
+	if !found {
+		return "", true, nil
+	}
+
+	field := provider.Spec.Cluster.NodeNetwork
+	if field.Section == infrav1alpha1.SectionLayout {
+		layout, _, err := unstructured.NestedString(moduleConfig.Object, "spec", "settings", "layout")
+		if err != nil {
+			return "", false, fmt.Errorf("read provider ModuleConfig %s layout: %w", moduleConfigName, err)
+		}
+
+		section := normalize.LayoutSectionKey(layout)
+		if section == "" {
+			return "", true, nil
+		}
+
+		layoutParameters, found, err := unstructured.NestedMap(root, section)
+		if err != nil {
+			return "", false, fmt.Errorf("read provider ModuleConfig %s layout %s: %w", moduleConfigName, section, err)
+		}
+
+		if !found {
+			return "", true, nil
+		}
+
+		root = layoutParameters
+	}
+
+	if field.Field == "" {
+		return "", true, nil
+	}
+
+	cidr, found, err := unstructured.NestedString(root, strings.Split(field.Field, ".")...)
+	if err != nil {
+		return "", false, fmt.Errorf("read provider ModuleConfig %s field %s: %w", moduleConfigName, field.Field, err)
+	}
+
+	if !found {
+		return "", true, nil
+	}
+
+	return cidr, true, nil
 }
 
 // readConfigurationSecret returns one of the cluster's configuration documents
@@ -412,7 +566,7 @@ func (s *sourceReader) readRegistryUpstream(ctx context.Context) (*internalv1alp
 	config.SetKind(registryConfigKind)
 	err := s.Reader.Get(ctx, types.NamespacedName{Name: registryConfigName}, config)
 	switch {
-	case apierrors.IsNotFound(err), apierrors.IsForbidden(err), meta.IsNoMatchError(err), runtime.IsNotRegisteredError(err):
+	case apierrors.IsNotFound(err), apierrors.IsForbidden(err), apimeta.IsNoMatchError(err), runtime.IsNotRegisteredError(err):
 		return nil, "", false, nil
 	case err != nil:
 		return nil, "", false, fmt.Errorf("read the registry configuration %s: %w", registryConfigName, err)

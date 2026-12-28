@@ -39,7 +39,7 @@ func clusterModuleDocs(kubeClient KubeClientGetter, provider string, inCluster b
 	return func(ctx context.Context) (*ModuleDocs, error) {
 		kubeCl, err := kubeClient(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("get kube client to resolve the provider module: %w", err)
+			return nil, fmt.Errorf("get kube client to resolve the provider module: %w: %w", errProviderModuleAPILookup, err)
 		}
 		return moduleDocsFromCluster(ctx, kubeCl, provider, inCluster)
 	}
@@ -66,7 +66,7 @@ func moduleDocsFromCluster(ctx context.Context, kubeCl *client.KubernetesClient,
 			return md, nil
 		}
 
-		return nil, fmt.Errorf("get Module %q: %w", moduleName, err)
+		return nil, fmt.Errorf("get Module %q: %w: %w", moduleName, errProviderModuleAPILookup, err)
 	}
 
 	source, _, err := unstructured.NestedString(module.Object, "properties", "source")
@@ -129,7 +129,7 @@ func clusterModuleSource(ctx context.Context, kubeCl *client.KubernetesClient, s
 			return nil, nil
 		}
 
-		return nil, fmt.Errorf("get ModuleSource %q the module %q was downloaded from: %w", source, moduleName, err)
+		return nil, fmt.Errorf("get ModuleSource %q the module %q was downloaded from: %w: %w", source, moduleName, errProviderModuleAPILookup, err)
 	}
 
 	// Only the spec: the converter cannot handle the unexported conf field on ModuleSource.
@@ -301,7 +301,7 @@ func clusterPullOverrideTag(ctx context.Context, kubeCl *client.KubernetesClient
 		if clusterSaysNothing(err) {
 			return "", nil
 		}
-		return "", fmt.Errorf("get ModulePullOverride %q: %w", moduleName, err)
+		return "", fmt.Errorf("get ModulePullOverride %q: %w: %w", moduleName, errProviderModuleAPILookup, err)
 	}
 	if mpo.GetDeletionTimestamp() != nil {
 		return "", nil

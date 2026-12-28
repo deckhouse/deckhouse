@@ -218,7 +218,7 @@ func TestPipelineGetMasterOutputsNoStrict(t *testing.T) {
 
 	t.Run("Terraform", func(t *testing.T) {
 		cfgProviderGCP := metaConfigForPipelineTest(gcp.ProviderName, gcpTestLayout)
-		providerGCP, err := getter(ctx, cfgProviderGCP)
+		providerGCP, err := CloudProviderGetter(withoutTestProviderBundle(params))(ctx, cfgProviderGCP)
 		require.NoError(t, err, "should provide meta config")
 
 		executor, err := providerGCP.Executor(ctx, infrastructure.MasterNodeStep)
@@ -369,7 +369,7 @@ func TestPipelineGetMasterIPs(t *testing.T) {
 
 	t.Run("Terraform", func(t *testing.T) {
 		cfgProviderGCP := metaConfigForPipelineTest(gcp.ProviderName, gcpTestLayout)
-		providerGCP, err := getter(ctx, cfgProviderGCP)
+		providerGCP, err := CloudProviderGetter(withoutTestProviderBundle(params))(ctx, cfgProviderGCP)
 		require.NoError(t, err, "should provide meta config")
 
 		executor, err := providerGCP.Executor(ctx, infrastructure.MasterNodeStep)

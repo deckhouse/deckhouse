@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	infrav1alpha1 "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -76,6 +77,11 @@ func BuildInput(ctx context.Context, svc *bashiblecontext.Service, resolved deri
 		return bootstrap.Input{}, err
 	}
 
+	files, err = providerBootstrapFiles(ctx, svc, provider, files)
+	if err != nil {
+		return bootstrap.Input{}, err
+	}
+
 	images, err := readImages(ctx, svc.Client)
 	if err != nil {
 		return bootstrap.Input{}, err
@@ -98,8 +104,63 @@ func BuildInput(ctx context.Context, svc *bashiblecontext.Service, resolved deri
 		KubernetesCA:           kubernetesCA,
 		BootstrapToken:         token,
 		SSHPublicKey:           provider.SSHPublicKey,
+		CloudConfigMounts:      provider.CloudConfigMounts,
 		Files:                  files,
 	}, nil
+}
+
+func providerBootstrapFiles(
+	ctx context.Context,
+	svc *bashiblecontext.Service,
+	provider cloudprovider.Registration,
+	files *bootstrap.Files,
+) (*bootstrap.Files, error) {
+	if provider.Type == "" {
+		return files, nil
+	}
+
+	reader := svc.Reader
+	if reader == nil {
+		reader = svc.Client
+	}
+
+	if provider.Snapshot != nil && provider.Snapshot.Provider != nil {
+		bashible := provider.Snapshot.Provider.Spec.Machines.Bashible
+		if bashible != nil && bashible.SecretRef != nil {
+			ref := bashible.SecretRef
+
+			secret, err := (cloudprovider.SecretReader{Reader: reader}).GetProviderSecret(
+				ctx, provider.Snapshot.Provider.Name, ref.Namespace, ref.Name)
+			if err != nil {
+				return nil, fmt.Errorf("read bootstrap networks for provider %s: %w", provider.Type, err)
+			}
+
+			return files.WithProviderBootstrapNetworks(
+				provider.Type, string(secret.Data[infrav1alpha1.SecretKeyBootstrapNetworks])), nil
+		}
+	}
+
+	secrets := &corev1.SecretList{}
+	if err := reader.List(ctx, secrets,
+		client.InNamespace(nodecommon.KubeSystemNamespace),
+		client.MatchingLabels{
+			"cloud-provider.deckhouse.io/bashible": "bootstrap",
+			"cloud-provider.deckhouse.io/name":     provider.Type,
+		}); err != nil {
+		return nil, fmt.Errorf("list legacy bootstrap Secrets for provider %s: %w", provider.Type, err)
+	}
+
+	if len(secrets.Items) > 1 {
+		return nil, fmt.Errorf("duplicate bootstrap Secrets for provider %s in %s: %d matches",
+			provider.Type, nodecommon.KubeSystemNamespace, len(secrets.Items))
+	}
+
+	if len(secrets.Items) == 0 {
+		return files, nil
+	}
+
+	return files.WithProviderBootstrapNetworks(
+		provider.Type, string(secrets.Items[0].Data[infrav1alpha1.SecretKeyBootstrapNetworks])), nil
 }
 
 func readImages(ctx context.Context, r client.Reader) (map[string]any, error) {

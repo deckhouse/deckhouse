@@ -341,8 +341,9 @@ rolloutFields:
 						return event.Message
 					}
 				}
+
 				return ""
-			}, eventually, poll).Should(ContainSubstring(`providerConfig datacenter "dc-1" → "dc-2"`))
+			}, eventually, poll).Should(ContainSubstring("providerConfig parameters.datacenter"))
 		})
 
 		// The provider subtree of d8-node-manager-cloud-provider carries the cloud credentials:

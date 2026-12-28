@@ -503,6 +503,7 @@ func validateClusterConfiguration(ctx context.Context, clusterConfiguration []by
 		nil,
 		config.ValidateOptionOmitDocInError(true),
 		config.ValidateOptionStrictUnmarshal(true),
+		config.ValidateOptionDeferProviderValidation(true),
 	)
 	if err != nil {
 		result, _ := rejectResult(err.Error())

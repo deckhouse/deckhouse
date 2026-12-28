@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/iancoleman/strcase"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
@@ -47,6 +48,7 @@ import (
 type MetaConfig struct {
 	ClusterType          string                 `json:"-"`
 	Layout               string                 `json:"-"`
+	OriginalLayout       string                 `json:"-"`
 	ProviderName         string                 `json:"-"`
 	OriginalProviderName string                 `json:"-"`
 	ClusterPrefix        string                 `json:"-"`
@@ -81,10 +83,11 @@ type MetaConfig struct {
 	ResourceManagementTimeout string                  `json:"resourceManagementTimeout,omitempty"`
 	ClusterMasterEndpoints    []ClusterMasterEndpoint `json:"-"`
 	DownloadRootDir           string                  `json:"-"`
-	// ProviderBundleDir is the unpacked bundle of the external provider this configuration was
-	// parsed with. Empty for a static cluster and for a provider whose schemas ship in candi.
-	ProviderBundleDir string `json:"-"`
-	ShowProgress      bool   `json:"-"`
+	// ProviderBundleDir is the unpacked bundle this configuration was parsed with.
+	// Empty for a static cluster and for a provider using local candi without a pinned bundle.
+	ProviderBundleDir string                  `json:"-"`
+	InfraProvider     *v1alpha1.InfraProvider `json:"-"`
+	ShowProgress      bool                    `json:"-"`
 
 	// VersionFilePath is the absolute path to the deckhouse version file
 	// embedded in the installer image. Required by LoadInstallerVersion and
@@ -191,7 +194,7 @@ func (m *MetaConfig) Prepare(ctx context.Context, validatorProvider MetaConfigVa
 	}
 
 	if m.CloudProviderVars == nil && m.ResourcesYAML != "" {
-		cv, err := ParseResourcesYAML(m.ResourcesYAML)
+		cv, err := parseResourcesYAML(m.ResourcesYAML, m.InfraProvider)
 		if err != nil {
 			return nil, fmt.Errorf("parse cloud provider resources: %w", err)
 		}
@@ -249,6 +252,7 @@ func (m *MetaConfig) extractProviderClusterFields() error {
 			return fmt.Errorf("unmarshal layout from provider cluster configuration: %w", err)
 		}
 		if layout != "" {
+			m.OriginalLayout = layout
 			m.Layout = strcase.ToKebab(layout)
 		}
 	} else if pccRequired && pccPresent {
@@ -448,6 +452,7 @@ func (m *MetaConfig) applyCloudProviderModuleSettings() error {
 
 	if m.Layout == "" {
 		if layout := picked.Spec.layoutString(); layout != "" {
+			m.OriginalLayout = layout
 			m.Layout = strcase.ToKebab(layout)
 		}
 	}
@@ -746,10 +751,9 @@ func (m *MetaConfig) HasClusterConfiguration() bool {
 }
 
 // findProviderModuleConfig returns the enabled cloud-provider-<name>
-// ModuleConfig that marks the new mc-flow provider format, or nil. A cluster that
-// carries ProviderClusterConfiguration stays on the legacy flow whatever
-// ModuleConfig comes with it: that ModuleConfig only enables the module and is
-// handed to the validator through CloudProviderVars.Settings.
+// ModuleConfig when it is the selected provider configuration source. The live
+// cluster parser removes a leftover PCC when configSource selects ModuleConfig;
+// without that signal, a PCC keeps the legacy flow for compatibility.
 func (m *MetaConfig) findProviderModuleConfig() *ModuleConfig {
 	if m == nil || m.ProviderName == "" || m.HasLegacyProviderConfig() {
 		return nil

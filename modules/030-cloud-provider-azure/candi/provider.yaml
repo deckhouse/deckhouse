@@ -1,0 +1,42 @@
+apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: azure
+spec:
+  configuration:
+    clusterConfiguration:
+      kind: AzureClusterConfiguration
+  cluster:
+    nodeNetwork:
+      field: subnetCIDR
+    additionalNetworks:
+    - field: vNetCIDR
+    sshPublicKey:
+      field: sshPublicKey
+    vmResources:
+    - type: azurerm_linux_virtual_machine
+    terraform:
+      tool: terraform
+      namespace: hashicorp
+      type: azurerm
+      versions:
+      - version: 3.117.1
+    cni:
+      settings:
+        tunnelMode: VXLAN
+        masqueradeMode: BPF
+  machines:
+    bashible: {}
+    instanceClass:
+      kind: AzureInstanceClass
+      capacity:
+        instanceType:
+          field: machineSize
+        rootDisk:
+          field: diskSizeGb
+          unit: Gi
+          default: 50Gi
+    engines:
+      mcm:
+        machineClass:
+          kind: AzureMachineClass

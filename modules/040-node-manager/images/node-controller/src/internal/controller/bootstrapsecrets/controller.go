@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"time"
 
+	infrav1alpha1 "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -31,6 +32,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -133,6 +135,27 @@ func (r *Reconciler) SetupWatches(w register.Watcher) {
 	// alone: it has no provider, and no registration can change its bootstrap script.
 	w.Watches(&corev1.Secret{}, cloudprovider.NodeGroupHandler(r.Client),
 		builder.WithPredicates(cloudprovider.RegistrationSecretPredicate()))
+	w.Watches(&corev1.Secret{}, handler.EnqueueRequestsFromMapFunc(r.allNodeGroups),
+		builder.WithPredicates(
+			predicate.Funcs{
+				CreateFunc: func(e event.CreateEvent) bool {
+					return cloudprovider.IsLegacyBootstrapSecret(e.Object)
+				},
+				UpdateFunc: func(e event.UpdateEvent) bool {
+					return cloudprovider.IsLegacyBootstrapSecret(e.ObjectOld) ||
+						cloudprovider.IsLegacyBootstrapSecret(e.ObjectNew)
+				},
+				DeleteFunc: func(e event.DeleteEvent) bool {
+					return cloudprovider.IsLegacyBootstrapSecret(e.Object)
+				},
+				GenericFunc: func(e event.GenericEvent) bool {
+					return cloudprovider.IsLegacyBootstrapSecret(e.Object)
+				},
+			},
+			predicate.ResourceVersionChangedPredicate{},
+		))
+	w.Watches(&infrav1alpha1.InfraProvider{}, handler.EnqueueRequestsFromMapFunc(r.allNodeGroups),
+		builder.WithPredicates(predicate.Funcs{UpdateFunc: cloudprovider.InfraProviderChanged}))
 
 	// apiserverEndpoints comes from these two sources (bashiblecontext.ReadEndpoints).
 	// Reconcile bootstrap Secrets whenever either source changes.
@@ -187,13 +210,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, nil
 	}
 
-	provider, err := cloudprovider.RegistrationForNodeGroup(ctx, r.Client, ng)
+	provider, err := cloudprovider.RegistrationForNodeGroupWithSecrets(ctx, r.Client,
+		cloudprovider.SecretReader{Reader: r.apiReader}, ng)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("resolve the cloud provider of %s: %w", ng.Name, err)
-	}
-	resolved, validationErr, err := r.derivedStatus.ResolveNodeGroup(ctx, ng, provider)
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("resolve NodeGroup %s: %w", ng.Name, err)
 	}
 	// Minted above every guard below, for the same reason it is minted above the immutable
 	// branch in writeCAPISecrets: nodebootstrap renders the group's token into every machine's
@@ -206,6 +226,28 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if err != nil {
 		r.Recorder.Event(ng, corev1.EventTypeWarning, eventReasonFailed, err.Error())
 		return ctrl.Result{}, err
+	}
+
+	engine := bootstrapGateEngine(ng, provider)
+	if provider.Snapshot != nil && engine != "" {
+		gate := cloudprovider.NewOperationGate(provider.Snapshot, engine)
+		if !gate.AllowCreateUpdate() {
+			if gate.AllowCredentialsRepair() {
+				err = r.refreshExistingTokens(ctx, ng.Name, token)
+			}
+
+			if err != nil {
+				r.Recorder.Event(ng, corev1.EventTypeWarning, eventReasonFailed, err.Error())
+				return ctrl.Result{}, err
+			}
+
+			return ctrl.Result{RequeueAfter: resyncInterval}, nil
+		}
+	}
+
+	resolved, validationErr, err := r.derivedStatus.ResolveNodeGroup(ctx, ng, provider)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("resolve NodeGroup %s: %w", ng.Name, err)
 	}
 
 	// A validation error is a statement about the NodeGroup, not a failure of this

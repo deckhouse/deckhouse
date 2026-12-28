@@ -1,0 +1,93 @@
+spec:
+  versions:
+    - name: v1alpha1
+      schema:
+        openAPIV3Schema:
+          description: |
+            Описывает, как Deckhouse Platform настраивает кластер и управляет машинами у инфраструктурного провайдера.
+          properties:
+            spec:
+              description: |
+                Конфигурация инфраструктурного провайдера.
+              properties:
+                configuration:
+                  description: |
+                    Источники конфигурации, которые поддерживает провайдер.
+                  properties:
+                    clusterConfiguration:
+                      description: |
+                        Конфигурация кластера для конкретного провайдера.
+                      properties:
+                        kind:
+                          description: |
+                            Тип конфигурации провайдера, например `YandexClusterConfiguration`.
+                    moduleConfig:
+                      description: |
+                        Ссылка на ModuleConfig провайдера.
+                      properties:
+                        name:
+                          description: |
+                            Имя ModuleConfig провайдера.
+
+                            Укажите `cloud-provider-<metadata.name>`, где `metadata.name` — имя InfraProvider.
+                cluster:
+                  description: |
+                    Параметры провайдера для создания и настройки кластера.
+                machines:
+                  description: |
+                    Определяет ссылки на параметры, bashible-шаблоны, InstanceClass и шаблоны движков управления машинами.
+                  properties:
+                    bashible:
+                      description: |
+                        Определяет ссылку на Secret в доверенном namespace провайдера с bashible-шагами и `bootstrap-networks.sh.tpl`.
+                      properties:
+                        secretRef:
+                          description: |
+                            Ссылка на Secret провайдера с bashible-шаблонами.
+                params:
+                  description: |
+                    Дополнительные параметры провайдера.
+            status:
+              description: |
+                Наблюдаемое состояние инфраструктурного провайдера.
+              properties:
+                observedGeneration:
+                  description: |
+                    Последнее поколение InfraProvider, которое обработал контроллер.
+                observedDependenciesDigest:
+                  description: |
+                    Контрольная сумма параметров провайдера и зависимостей механизмов управления машинами на момент проверки.
+                observedEngineDigests:
+                  description: |
+                    Контрольные суммы секретов для каждого механизма управления машинами.
+                  properties:
+                    capi:
+                      description: |
+                        Контрольная сумма секретов для Cluster API (CAPI).
+                    mcm:
+                      description: |
+                        Контрольная сумма секретов для Machine Controller Manager (MCM).
+                observedParametersRV:
+                  description: |
+                    Значение `metadata.resourceVersion` у Secret с параметрами провайдера на момент обновления условия `Ready`.
+                conditions:
+                  description: |
+                    Готовность провайдера и результаты проверки конфигурации.
+
+                    `Ready=True` означает, что провайдер опубликовал Secret с параметрами.
+                    `Accepted=True` означает, что общая конфигурация и хотя бы один механизм управления машинами прошли проверку.
+                    Условия `CAPIAccepted` и `MCMAccepted` показывают результаты проверки Cluster API и Machine Controller Manager соответственно.
+                  items:
+                    properties:
+                      type:
+                        description: Тип условия.
+                      status:
+                        description: Текущее значение условия.
+                      observedGeneration:
+                        description: Поколение InfraProvider, к которому относится условие.
+                      lastTransitionTime:
+                        description: Время последнего изменения условия.
+                      reason:
+                        description: Код причины текущего значения условия.
+                      message:
+                        description: Пояснение к текущему значению условия.

@@ -43,6 +43,19 @@ func TestParseContract(t *testing.T) {
 	assert.Equal(t, []string{"flavorName"}, contract.RolloutFields)
 }
 
+func TestParseContractUnsupportedVersionSentinel(t *testing.T) {
+	_, err := ParseContract([]byte("version: v3\nrolloutFields: [a]\ntemplate: |\n  kind: X\n"))
+
+	require.ErrorIs(t, err, ErrUnsupportedContractVersion)
+}
+
+func TestParseContractUnsupportedVersionPrecedesStrictDecoding(t *testing.T) {
+	_, err := ParseContract([]byte("version: v3\nv3OnlyField: true\nrolloutFields: [a]\ntemplate: |\n  kind: X\n"))
+
+	require.ErrorIs(t, err, ErrUnsupportedContractVersion)
+	assert.NotContains(t, err.Error(), "unknown field")
+}
+
 func TestParseContractRejects(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -57,7 +70,7 @@ func TestParseContractRejects(t *testing.T) {
 		{
 			name:     "future version",
 			contract: "version: v3\nrolloutFields: [a]\ntemplate: |\n  kind: X\n",
-			expError: "unsupported machine-template contract version \"v3\"",
+			expError: "unsupported machine-template contract version: \"v3\"",
 		},
 		{
 			name:     "empty template",

@@ -52,6 +52,7 @@ import (
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
 	mcmv1alpha1 "github.com/deckhouse/node-controller/api/machine.sapcloud.io/v1alpha1"
 	"github.com/deckhouse/node-controller/internal/apiserver"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	"github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/controller/crdmigration"
 	"github.com/deckhouse/node-controller/internal/controller/nodebootstrap"
@@ -77,6 +78,7 @@ func init() {
 	utilruntime.Must(internalv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(bootstrapv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(mcmv1alpha1.AddToScheme(scheme))
+	cloudprovider.AddInfraProviderToScheme(scheme)
 	//+kubebuilder:scaffold:scheme
 }
 

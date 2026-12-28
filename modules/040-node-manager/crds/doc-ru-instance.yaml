@@ -38,7 +38,7 @@ spec:
                   properties:
                     kind:
                       description: |
-                        Тип объекта (например, `OpenStackInstanceClass`).
+                        Тип объекта в формате `<Provider>InstanceClass` (например, `OpenStackInstanceClass`).
 
                         Тип объекта указан в документации соответствующего модуля облачного или инфраструктурного провайдера.
                     name:
@@ -112,11 +112,11 @@ spec:
                       description: Имя узла.
                 classReference:
                   description: |
-                    Ссылка на объект `InstanceClass`. Уникален для каждого модуля `cloud-provider-*`.
+                    Ссылка на объект `InstanceClass`. Уникален для каждого модуля `cloud-provider-*` или `infra-provider-*`.
                   properties:
                     kind:
                       description: |
-                        Тип объекта (например, `OpenStackInstanceClass`). Тип объекта указан в документации соответствующего модуля облачного провайдера.
+                        Тип объекта в формате `<Provider>InstanceClass` (например, `OpenStackInstanceClass`). Тип объекта указан в документации соответствующего модуля облачного или инфраструктурного провайдера.
                     name:
                       description: |
                         Имя нужного объекта `InstanceClass` (например, `finland-medium`).

@@ -80,7 +80,23 @@ func (c *CloudPermanentNodeGroupController) addNodes(ctx *context.Context) error
 		return fmt.Errorf("Could not get kube client: %w", err)
 	}
 
-	err = dhlog.RunProcess(ctx.Ctx(), dhlog.FromContext(ctx.Ctx()), fmt.Sprintf("Pipelines %s for %s-%s-%v", c.layoutStep, metaConfig.ClusterPrefix, c.name, nodesIndexToCreate), func(gocontext.Context) error {
+	err = dhlog.RunProcess(ctx.Ctx(), dhlog.FromContext(ctx.Ctx()), fmt.Sprintf("Pipelines %s for %s-%s-%v", c.layoutStep, metaConfig.ClusterPrefix, c.name, nodesIndexToCreate), func(pipelineCtx gocontext.Context) error {
+		if operations.IsSequentialNodesBootstrap(metaConfig) {
+			nodesToWait = make([]string, 0, len(nodesIndexToCreate))
+			for _, nodeIndex := range nodesIndexToCreate {
+				if err := operations.BootstrapAdditionalNode(
+					pipelineCtx, kubeClient, metaConfig, nodeIndex, c.layoutStep, c.name, c.cloudConfig,
+					ctx.InfrastructureContext(metaConfig), c.globalOptions, c.payloadBuilder(ctx),
+				); err != nil {
+					return err
+				}
+
+				nodesToWait = append(nodesToWait, operations.NodeName(metaConfig, c.name, nodeIndex))
+			}
+
+			return nil
+		}
+
 		var err error
 		nodesToWait, err = operations.ParallelBootstrapAdditionalNodes(
 			ctx.Ctx(),

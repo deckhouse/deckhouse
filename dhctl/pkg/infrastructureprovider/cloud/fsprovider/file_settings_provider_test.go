@@ -122,10 +122,13 @@ func TestProviderSettingsLoadedAndStoreInCache(t *testing.T) {
 		require.Len(t, store.store, len(allProviders))
 	}
 
-	sFirst := newSettingsProvider(t.Context(), file, "", loadOrGetStore)
+	loadWithoutLocal := func(ctx context.Context, infraVersionsFile, bundleDir string) (settingsStore, error) {
+		return loadOrGetStore(ctx, infraVersionsFile, "", bundleDir)
+	}
+	sFirst := newSettingsProvider(t.Context(), file, "", loadWithoutLocal)
 	assertCandiCached(t, sFirst)
 
-	sSecond := newSettingsProvider(t.Context(), file, "", loadOrGetStore)
+	sSecond := newSettingsProvider(t.Context(), file, "", loadWithoutLocal)
 	assertCandiCached(t, sSecond)
 
 	require.Equal(t, sFirst.store, sSecond.store)
@@ -152,7 +155,7 @@ func TestBundleSettingsForDVPComeFromBundle(t *testing.T) {
 	downloadDir := t.TempDir()
 	bundleDir := installDVPBundle(t, downloadDir, "dvp@sha256:current")
 
-	store, err := loadOrGetStore(t.Context(), writeCandiVersions(t), bundleDir)
+	store, err := loadOrGetStore(t.Context(), writeCandiVersions(t), "", bundleDir)
 	require.NoError(t, err)
 
 	set, ok := store["dvp"]
@@ -177,13 +180,13 @@ func TestBundleDeliveredAfterFirstBuildIsPickedUp(t *testing.T) {
 	candiFile := writeCandiVersions(t)
 	downloadDir := t.TempDir()
 
-	before, err := loadOrGetStore(t.Context(), candiFile, "")
+	before, err := loadOrGetStore(t.Context(), candiFile, "", "")
 	require.NoError(t, err)
 	require.NotContains(t, before, "dvp", "bundle not delivered yet")
 
 	bundleDir := installDVPBundle(t, downloadDir, "dvp@sha256:current")
 
-	after, err := loadOrGetStore(t.Context(), candiFile, bundleDir)
+	after, err := loadOrGetStore(t.Context(), candiFile, "", bundleDir)
 	require.NoError(t, err)
 	require.Contains(t, after, "dvp", "store must reflect a bundle delivered after the first build")
 }
@@ -269,7 +272,7 @@ func TestBundleSettingsForYandexComeFromModuleFiles(t *testing.T) {
 	downloadDir := t.TempDir()
 	bundleDir := installProviderBundle(t, downloadDir, yandex.ProviderName+"@sha256:current", "030-cloud-provider-yandex")
 
-	store, err := loadOrGetStore(t.Context(), writeCandiVersions(t), bundleDir)
+	store, err := loadOrGetStore(t.Context(), writeCandiVersions(t), "", bundleDir)
 	require.NoError(t, err)
 
 	set, ok := store[yandex.ProviderName]
@@ -312,7 +315,7 @@ kubernetes:
 	writeBundle("dvp@sha256:stale", "STALEDVP")
 	writeBundle("dvp@sha256:broken.partial", "PARTIALDVP")
 
-	store, err := loadOrGetStore(t.Context(), writeCandiVersions(t), filepath.Join(downloadDir, "dvp@sha256:current"))
+	store, err := loadOrGetStore(t.Context(), writeCandiVersions(t), "", filepath.Join(downloadDir, "dvp@sha256:current"))
 	require.NoError(t, err)
 
 	require.Contains(t, store, "dvp")
@@ -321,8 +324,7 @@ kubernetes:
 }
 
 // The bundle is the build the cluster runs, so a fragment dhctl cannot use is an error naming it. An
-// in-tree provider's terraform-manager image carries only its own fragment, without plan_rules.yml:
-// candi knows that provider, so the fragment is dropped and candi's settings stay.
+// in-tree provider's pinned terraform-manager image carries its own fragment, without plan_rules.yml.
 func TestBundleSettingsFragments(t *testing.T) {
 	writeFile := func(t *testing.T, bundleDir, name, content string) {
 		t.Helper()
@@ -382,8 +384,10 @@ kubernetes:
 		t.Run(tc.name, func(t *testing.T) {
 			bundleDir := filepath.Join(t.TempDir(), "bundle")
 			tc.write(t, bundleDir)
+			cloudProviderDir := filepath.Join(t.TempDir(), "cloud-providers")
+			require.NoError(t, os.MkdirAll(filepath.Join(cloudProviderDir, "aws"), 0o755))
 
-			store, err := loadOrGetStore(t.Context(), writeCandiVersions(t), bundleDir)
+			store, err := loadOrGetStore(t.Context(), writeCandiVersions(t), cloudProviderDir, bundleDir)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, filepath.Join(bundleDir, terraformManagerDir, versionFile))
 				require.ErrorContains(t, err, tc.wantErr)
@@ -391,22 +395,21 @@ kubernetes:
 			}
 
 			require.NoError(t, err)
-			require.Equal(t, []string{"4.62.0"}, store["aws"].Versions(), "candi stays authoritative for in-tree providers")
+			require.Equal(t, []string{"6.69.1"}, store["aws"].Versions(), "the pinned bundle is authoritative for in-tree providers")
 		})
 	}
 }
 
-// A complete bundle under a name candi does not know may still describe a provider candi ships.
-// candi's settings for that provider stay.
-func TestBundleSettingsNeverReplaceACandiProvider(t *testing.T) {
+// A complete pinned bundle replaces candi settings for the same provider.
+func TestBundleSettingsReplaceACandiProvider(t *testing.T) {
 	bundleDir := filepath.Join(t.TempDir(), "ensother@sha256:x")
 	writeAWSFragment(t, bundleDir)
 	planRules := filepath.Join(bundleDir, "terraform-manager", planRulesFilename)
 	require.NoError(t, os.WriteFile(planRules, []byte("vmResource:\n  type: aws_instance\n"), 0o644))
 
-	store, err := loadOrGetStore(t.Context(), writeCandiVersions(t), bundleDir)
+	store, err := loadOrGetStore(t.Context(), writeCandiVersions(t), "", bundleDir)
 	require.NoError(t, err)
-	require.Equal(t, []string{"4.62.0"}, store["aws"].Versions(), "the fragment ships 5.83.1, candi 4.62.0")
+	require.Equal(t, []string{"6.69.1"}, store["aws"].Versions(), "the pinned fragment ships 6.69.1, candi 4.62.0")
 }
 
 // writeAWSFragment puts the terraform_versions.yml the aws module ships into a bundle dir.

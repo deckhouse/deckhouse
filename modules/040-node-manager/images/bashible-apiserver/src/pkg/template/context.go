@@ -149,6 +149,7 @@ func NewContext(ctx context.Context, stepsStorage *StepsStorage, kubeClient clie
 	nodeUserCRDFactory := newNodeUserInformerFactory(kubeClient, resyncTimeout)
 	moduleSourcesFactory := newModuleSourcesInformerFactory(kubeClient, resyncTimeout, "app!=deckhouse,heritage!=deckhouse,module!=deckhouse")
 	cloudProviderStepsFactory := newBashibleInformerFactory(kubeClient, resyncTimeout, cloudProviderStepsSecretNamespace, cloudProviderStepsLabelSelector)
+	infraProviderFactory := newInfraProviderInformerFactory(kubeClient, resyncTimeout)
 
 	contextSecretUpdates := c.subscribe(ctx, contextSecretFactory, contextSecretName)
 
@@ -158,6 +159,7 @@ func NewContext(ctx context.Context, stepsStorage *StepsStorage, kubeClient clie
 	c.subscribeOnNodeUserCRD(ctx, nodeUserCRDFactory)
 	c.subscribeOnModuleSource(ctx, moduleSourcesFactory)
 	c.stepsStorage.subscribeOnCloudProviderSteps(ctx, cloudProviderStepsFactory)
+	c.stepsStorage.subscribeOnInfraProviderSteps(ctx, infraProviderFactory, kubeClient)
 
 	go c.onSecretsUpdate(ctx, contextSecretUpdates, registryDataCh)
 
@@ -615,6 +617,13 @@ func newNodeUserInformerFactory(kubeClient client.Client, resync time.Duration) 
 	)
 
 	return factory
+}
+
+func newInfraProviderInformerFactory(kubeClient client.Client, resync time.Duration) dynamicinformer.DynamicSharedInformerFactory {
+	return dynamicinformer.NewDynamicSharedInformerFactory(
+		kubeClient.Dynamic(),
+		resync,
+	)
 }
 
 func newModuleSourcesInformerFactory(kubeClient client.Client, resync time.Duration, labelSelector string) dynamicinformer.DynamicSharedInformerFactory {

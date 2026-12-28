@@ -137,6 +137,7 @@ data:
 		It("All values should be gathered from discovered data and provider cluster configuration", func() {
 			Expect(f).To(ExecuteSuccessfully())
 
+			Expect(f.ValuesGet("cloudProviderAzure.internal.configSource").String()).To(Equal("clusterConfiguration"))
 			Expect(f.ValuesGet("cloudProviderAzure.internal.providerDiscoveryData.vnetName").String()).To(Equal("test"))
 			Expect(f.ValuesGet("cloudProviderAzure.internal.providerDiscoveryData.subnetName").String()).To(Equal("test"))
 			Expect(f.ValuesGet("cloudProviderAzure.internal.providerDiscoveryData.resourceGroupName").String()).To(Equal("test"))

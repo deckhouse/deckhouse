@@ -4,7 +4,7 @@ Hooks of the node-manager team: NodeGroup lifecycle, bashible, CAPI and MCM plum
 
 - `get_crds` watches NodeGroups and publishes their `name`, `nodeType`, `engine` and GPU settings in `nodeManager.internal.nodeGroups`. It uses `status.engine` when available. For a CloudEphemeral group without it, the hook uses the cloud-provider registration and the `node.deckhouse.io/use-mcm` annotation. A Static group with `staticInstances` gets CAPI. The scheduling hooks read `spec.cloudInstances` directly from NodeGroups.
 - `deployment_required` decides whether machine-controller-manager (MCM) has to run in this cluster by looking at the engine the NodeGroups use. The chart renders MCM only when a group needs it.
-- `discover_cloud_provider` copies the cloud provider settings from the provider secret into values, so the chart and other hooks know the provider type, its zones and the instance class kind without reading the secret themselves.
+- `discover_cloud_provider` copies legacy provider settings or projects non-secret InfraProvider metadata and explicit MCM parameters into values. It retains the live MCM deployment's provider and safety period across a cold start without recreating deleted secrets.
 - `discover_apiserver_endpoints` collects the addresses of the kube-apiserver instances. bashible on a new node and the CAPI cluster templates need them before cluster DNS is available.
 - `enable_cluster_api_cloud_and_static` turns on the CAPI controller for cloud groups and the CAPS controller for static groups only when a NodeGroup actually needs them, so a cluster without static nodes does not run CAPS.
 - `ensure_internal_crds` installs the internal CAPI bootstrap CRDs from `crds/internal`. They are kept apart from the public CRDs because users never create these objects by hand.
@@ -16,4 +16,5 @@ Hooks of the node-manager team: NodeGroup lifecycle, bashible, CAPI and MCM plum
 - `trim_machine_set_revision_history` keeps the revision history annotation of MCM MachineSets short, because the vendored MCM never trims it.
 - `chaos_monkey` deletes a random machine of a NodeGroup with chaos mode enabled, once per period, to exercise recovery. It knows MCM machines only.
 - `change_host_ip` restarts bashible-apiserver pods whose host IP changed. It is the shared platform hook from `go_lib`, instantiated here.
+- `infra_provider.go` holds the normalized InfraProvider binding and non-secret values projection shared by the core hooks.
 - `util.go` holds the helpers shared by the hooks of this package.

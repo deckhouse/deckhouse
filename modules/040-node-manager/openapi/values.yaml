@@ -68,6 +68,14 @@ properties:
 
       machineControllerManagerEnabled:
         type: boolean
+      mcmEnabled:
+        type: boolean
+      capiEnabled:
+        type: boolean
+      staticClusterConfigurationEnabled:
+        type: boolean
+      machineSafetyOrphanVMsPeriod:
+        type: string
       capiControllerManagerEnabled:
         type: boolean
         x-examples:

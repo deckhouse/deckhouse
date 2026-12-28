@@ -24,6 +24,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
+
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/client"
 )
@@ -67,10 +69,37 @@ func TestSSHPublicKeyFromMetaConfig(t *testing.T) {
 			},
 			want: key,
 		},
+		"descriptor-less lowercase GCP uses sshKey": {
+			metaConfig: &config.MetaConfig{
+				ProviderName:          "gcp",
+				ProviderClusterConfig: map[string]json.RawMessage{"sshKey": json.RawMessage(`"` + key + `"`)},
+			},
+			want: key,
+		},
+		"legacy GCP uses provider.yaml sshKey": {
+			metaConfig: &config.MetaConfig{
+				ProviderName:          "GCP",
+				ProviderClusterConfig: map[string]json.RawMessage{"sshKey": json.RawMessage(`"` + key + `"`)},
+				InfraProvider: &v1alpha1.InfraProvider{Spec: v1alpha1.InfraProviderSpec{Cluster: &v1alpha1.ClusterSpec{
+					SSHPublicKey: &v1alpha1.FieldSpec{Field: "sshKey"},
+				}}},
+			},
+			want: key,
+		},
 		"new format reads the key from the provider module settings": {
 			metaConfig: &config.MetaConfig{
 				ProviderName:      "DVP",
 				CloudProviderVars: moduleSettings(map[string]any{"sshPublicKey": key}),
+			},
+			want: key,
+		},
+		"new format uses the provider.yaml key field": {
+			metaConfig: &config.MetaConfig{
+				ProviderName:      "external",
+				CloudProviderVars: moduleSettings(map[string]any{"customKey": key}),
+				InfraProvider: &v1alpha1.InfraProvider{Spec: v1alpha1.InfraProviderSpec{Cluster: &v1alpha1.ClusterSpec{
+					SSHPublicKey: &v1alpha1.FieldSpec{Field: "customKey"},
+				}}},
 			},
 			want: key,
 		},
@@ -185,6 +214,73 @@ func TestDropLeftoverLegacyProviderConfig(t *testing.T) {
 			assert.Equal(t, tt.wantLegacy, tt.metaConfig.HasLegacyProviderConfig())
 		})
 	}
+}
+
+func TestDropLeftoverLegacyProviderConfig_ConfigSourceModuleConfigOverridesExistingPCC(t *testing.T) {
+	kubeClient := client.NewFakeKubernetesClient()
+	provider := &v1alpha1.InfraProvider{
+		ObjectMeta: metav1.ObjectMeta{Name: "dvp"},
+		Spec: v1alpha1.InfraProviderSpec{Machines: v1alpha1.MachinesSpec{
+			ParametersRef: &v1alpha1.SecretReference{
+				Namespace: "d8-cloud-provider-dvp",
+				Name:      "d8-cloud-provider-dvp-parameters",
+			},
+		}},
+	}
+	_, err := kubeClient.CoreV1().Secrets("d8-cloud-provider-dvp").Create(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "d8-cloud-provider-dvp-parameters", Namespace: "d8-cloud-provider-dvp"},
+		Data:       map[string][]byte{v1alpha1.SecretKeyConfigSource: []byte(config.ConfigSourceModuleConfig)},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	providerModuleConfig := &config.ModuleConfig{}
+	providerModuleConfig.SetName("cloud-provider-dvp")
+	providerModuleConfig.Spec.Enabled = new(true)
+	metaConfig := &config.MetaConfig{
+		ClusterType:           config.CloudClusterType,
+		ProviderName:          "dvp",
+		ProviderClusterConfig: map[string]json.RawMessage{"layout": json.RawMessage(`"Standard"`)},
+		ModuleConfigs:         []*config.ModuleConfig{providerModuleConfig},
+		InfraProvider:         provider,
+	}
+
+	require.NoError(t, dropLeftoverLegacyProviderConfig(t.Context(), kubeClient, metaConfig))
+	require.False(t, metaConfig.HasLegacyProviderConfig())
+}
+
+func TestDropLeftoverLegacyProviderConfig_ExplicitClusterConfigurationKeepsPCC(t *testing.T) {
+	kubeClient := client.NewFakeKubernetesClient()
+	provider := &v1alpha1.InfraProvider{
+		ObjectMeta: metav1.ObjectMeta{Name: "dvp"},
+		Spec: v1alpha1.InfraProviderSpec{Machines: v1alpha1.MachinesSpec{
+			ParametersRef: &v1alpha1.SecretReference{
+				Namespace: "d8-cloud-provider-dvp",
+				Name:      "d8-cloud-provider-dvp-parameters",
+			},
+		}},
+	}
+	_, err := kubeClient.CoreV1().Secrets("d8-cloud-provider-dvp").Create(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "d8-cloud-provider-dvp-parameters", Namespace: "d8-cloud-provider-dvp"},
+		Data:       map[string][]byte{v1alpha1.SecretKeyConfigSource: []byte(config.ConfigSourceClusterConfiguration)},
+	}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	providerModuleConfig := &config.ModuleConfig{}
+	providerModuleConfig.SetName("cloud-provider-dvp")
+	providerModuleConfig.Spec.Enabled = new(true)
+	providerModuleConfig.Spec.Settings = map[string]any{
+		"nodes": map[string]any{"parameters": map[string]any{"layout": "Standard"}},
+	}
+	metaConfig := &config.MetaConfig{
+		ClusterType:           config.CloudClusterType,
+		ProviderName:          "dvp",
+		ProviderClusterConfig: map[string]json.RawMessage{"layout": json.RawMessage(`"Standard"`)},
+		ModuleConfigs:         []*config.ModuleConfig{providerModuleConfig},
+		InfraProvider:         provider,
+	}
+
+	require.NoError(t, dropLeftoverLegacyProviderConfig(t.Context(), kubeClient, metaConfig))
+	require.True(t, metaConfig.HasLegacyProviderConfig())
 }
 
 func TestCheckCommanderModeParams(t *testing.T) {

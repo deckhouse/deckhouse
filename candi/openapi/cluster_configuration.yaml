@@ -32,8 +32,8 @@ apiVersions:
         prefix: k8s-dev
         provider: Yandex
       proxy:
-        httpProxy: https://user:password@proxy.company.my:8443
-        httpsProxy: https://user:password@proxy.company.my:8443
+        httpProxy: http://proxy.company.my:3128
+        httpsProxy: http://proxy.company.my:3128
         noProxy:
         - company.my
     properties:
@@ -63,19 +63,13 @@ apiVersions:
             type: string
             x-unsafe: true
             description: |
-              Cloud provider.
-            enum:
-            - "OpenStack"
-            - "AWS"
-            - "GCP"
-            - "Yandex"
-            - "vSphere"
-            - "Azure"
-            - "VCD"
-            - "Zvirt"
-            - "Dynamix"
-            - "Huaweicloud"
-            - "DVP"
+              Cloud provider name.
+
+              Use 2 to 63 ASCII letters, digits, or hyphens. Start with a letter and end with a letter or digit.
+              Consecutive hyphens are not allowed. For example, `OpenStack` is a valid name.
+            minLength: 2
+            maxLength: 63
+            pattern: '^[A-Za-z][A-Za-z0-9]*(-[A-Za-z0-9]+)*$'
           prefix:
             type: string
             x-unsafe-rules: [immutableUnlessRemoved]
@@ -251,9 +245,6 @@ apiVersions:
               If necessary, specify the proxy server's username, password, and port.
             x-examples:
             - 'http://proxy.company.my'
-            - 'https://user:password@proxy.company.my:8443'
-            - 'https://DOMAIN%5Cuser:password@proxy.company.my:8443'
-            - 'https://user%40domain.local:password@proxy.company.my:8443'
           httpsProxy:
             type: string
             x-doc-d8Editions:
@@ -270,9 +261,6 @@ apiVersions:
               If necessary, specify the proxy server's username, password, and port.
             x-examples:
             - 'http://proxy.company.my'
-            - 'https://user:password@proxy.company.my:8443'
-            - 'https://DOMAIN%5Cuser:password@proxy.company.my:8443'
-            - 'https://user%40domain.local:password@proxy.company.my:8443'
           noProxy:
             x-doc-d8Editions:
               - be

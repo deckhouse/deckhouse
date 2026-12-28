@@ -25,9 +25,12 @@ import (
 	"strings"
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/input"
 )
 
@@ -46,18 +49,13 @@ const (
 	cniBootstrapSupportedV = 1
 )
 
-// cniBootstrapPath prefers the bundled candi tree and falls back to the
-// unpacked provider bundle (external providers ship the file there).
+// cniBootstrapPath uses the pinned bundle's candi root when present and local candi otherwise.
 func cniBootstrapPath(m *MetaConfig, globalOptions *options.GlobalOptions) string {
-	path := filepath.Join(resolveCandiDir(globalOptions), "cloud-providers", m.ProviderName, cniBootstrapFileName)
-	if _, err := os.Stat(path); err == nil {
-		return path
-	}
-	if m.ProviderBundleDir == "" {
-		return path
+	if m.ProviderBundleDir != "" {
+		return filepath.Join(providerdir.CandiRoot(m.ProviderBundleDir), cniBootstrapFileName)
 	}
 
-	return filepath.Join(m.ProviderBundleDir, cniBootstrapFileName)
+	return filepath.Join(resolveCandiDir(globalOptions), "cloud-providers", m.ProviderName, cniBootstrapFileName)
 }
 
 // sigs.k8s.io/yaml parses by converting YAML to JSON and unmarshalling with
@@ -116,8 +114,8 @@ type CNIBootstrapAnalysis struct {
 }
 
 // AnalyzeCNIBootstrap is pure (non-mutating) analysis of the recommended CNI
-// ModuleConfig vs the user's input. cni-bootstrap.yml is mandatory for cloud
-// providers; its absence is a repository/installer bug and returns an error.
+// ModuleConfig vs the user's input. For providers without a loaded descriptor,
+// a missing legacy cni-bootstrap.yml is a repository/installer error.
 // globalOptions may be nil — the default candi dir is used in that case.
 func AnalyzeCNIBootstrap(ctx context.Context, m *MetaConfig, globalOptions *options.GlobalOptions) (*CNIBootstrapAnalysis, error) {
 	return analyzeCNIBootstrap(ctx, m, globalOptions, "")
@@ -139,37 +137,66 @@ func analyzeCNIBootstrap(ctx context.Context, m *MetaConfig, globalOptions *opti
 	}
 	out := &CNIBootstrapAnalysis{ProviderName: m.ProviderName, Matches: true}
 
-	var raw []byte
-	var path string
-	if contentOverride != "" {
-		raw = []byte(contentOverride)
-		path = "<injected>"
-	} else {
-		path = cniBootstrapPath(m, globalOptions)
+	path := "provider.yaml"
+	moduleName := ""
+
+	var settings map[string]any
+
+	_, user := findUserCNIModuleConfig(m.ModuleConfigs)
+
+	if m.InfraProvider != nil {
+		cluster := m.InfraProvider.Spec.Cluster
+		if cluster == nil || cluster.CNI == nil || cluster.CNI.Module == "" {
+			out.ModuleConfig = &CNIBootstrapModuleConfigs{UserInput: user}
+			return out, nil
+		}
+		cni := cluster.CNI
+		moduleName = cni.Module
 		var err error
-		raw, err = os.ReadFile(path)
+
+		settings, err = resolveProviderYAMLCNISettings(cni, m)
 		if err != nil {
-			return nil, fmt.Errorf("read cni-bootstrap file %s: %w", path, err)
+			return nil, fmt.Errorf("resolve provider.yaml CNI settings: %w", err)
+		}
+	} else {
+		var raw []byte
+		if contentOverride != "" {
+			raw = []byte(contentOverride)
+			path = "<injected>"
+		} else {
+			path = cniBootstrapPath(m, globalOptions)
+
+			var err error
+
+			raw, err = os.ReadFile(path)
+			if err != nil {
+				return nil, fmt.Errorf("read cni-bootstrap file %s: %w", path, err)
+			}
+		}
+
+		var b cniBootstrap
+		if err := yaml.Unmarshal(raw, &b); err != nil {
+			return nil, fmt.Errorf("parse cni-bootstrap file %s: %w", path, err)
+		}
+
+		if b.SchemaVersion != cniBootstrapSupportedV {
+			return nil, fmt.Errorf("cni-bootstrap file %s: unsupported schemaVersion %d, want %d", path, b.SchemaVersion, cniBootstrapSupportedV)
+		}
+
+		if b.Name == "" {
+			return nil, fmt.Errorf("cni-bootstrap file %s: empty name", path)
+		}
+
+		moduleName = "cni-" + b.Name
+
+		var err error
+
+		settings, err = resolveCNIBootstrapSettings(ctx, b, m.ProviderClusterConfig)
+		if err != nil {
+			return nil, fmt.Errorf("resolve cni-bootstrap settings: %w", err)
 		}
 	}
 
-	var b cniBootstrap
-	if err := yaml.Unmarshal(raw, &b); err != nil {
-		return nil, fmt.Errorf("parse cni-bootstrap file %s: %w", path, err)
-	}
-	if b.SchemaVersion != cniBootstrapSupportedV {
-		return nil, fmt.Errorf("cni-bootstrap file %s: unsupported schemaVersion %d, want %d", path, b.SchemaVersion, cniBootstrapSupportedV)
-	}
-	if b.Name == "" {
-		return nil, fmt.Errorf("cni-bootstrap file %s: empty name", path)
-	}
-
-	settings, err := resolveCNIBootstrapSettings(b, m.ProviderClusterConfig)
-	if err != nil {
-		return nil, fmt.Errorf("resolve cni-bootstrap settings: %w", err)
-	}
-
-	moduleName := "cni-" + b.Name
 	store := NewSchemaStore(nil)
 	if !store.HasSchemaForModuleConfig(moduleName) {
 		return nil, fmt.Errorf("cni-bootstrap file %s references unknown ModuleConfig %q (schema missing from installer)", path, moduleName)
@@ -180,7 +207,6 @@ func analyzeCNIBootstrap(ctx context.Context, m *MetaConfig, globalOptions *opti
 		return nil, fmt.Errorf("build ModuleConfig %s: %w", moduleName, err)
 	}
 
-	_, user := findUserCNIModuleConfig(m.ModuleConfigs)
 	out.ModuleConfig = &CNIBootstrapModuleConfigs{
 		Recommended: recommended,
 		UserInput:   user,
@@ -201,7 +227,7 @@ func ApplyCNIBootstrap(ctx context.Context, m *MetaConfig, globalOptions *option
 	if err != nil {
 		return err
 	}
-	if analysis.SkipReason != "" {
+	if analysis.ModuleConfig == nil || analysis.ModuleConfig.Recommended == nil {
 		return nil
 	}
 
@@ -279,7 +305,7 @@ func cniBootstrapConfirmMessage(a *CNIBootstrapAnalysis) string {
 
 // resolveCNIBootstrapSettings applies rule settings over default per top-level
 // key (overwrite, not deep merge).
-func resolveCNIBootstrapSettings(b cniBootstrap, providerCfg map[string]json.RawMessage) (map[string]any, error) {
+func resolveCNIBootstrapSettings(_ context.Context, b cniBootstrap, providerCfg map[string]json.RawMessage) (map[string]any, error) {
 	settings := map[string]any{}
 	maps.Copy(settings, b.Config.Default)
 
@@ -306,6 +332,51 @@ func resolveCNIBootstrapSettings(b cniBootstrap, providerCfg map[string]json.Raw
 			continue
 		}
 		maps.Copy(settings, r.Settings)
+	}
+
+	return settings, nil
+}
+
+func resolveProviderYAMLCNISettings(cni *v1alpha1.CNISpec, m *MetaConfig) (map[string]any, error) {
+	settings, err := decodeCNISettings(cni.Settings)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, override := range cni.Overrides {
+		matches, err := ProviderMatch(m, &override.Match)
+		if err != nil {
+			return nil, err
+		}
+
+		if !matches {
+			continue
+		}
+
+		overrideSettings, err := decodeCNISettings(override.Settings)
+		if err != nil {
+			return nil, err
+		}
+
+		maps.Copy(settings, overrideSettings)
+	}
+
+	return settings, nil
+}
+
+func decodeCNISettings(extension *runtime.RawExtension) (map[string]any, error) {
+	settings := map[string]any{}
+	if extension == nil {
+		return settings, nil
+	}
+
+	raw, err := extension.MarshalJSON()
+	if err != nil {
+		return nil, fmt.Errorf("serialize CNI settings: %w", err)
+	}
+
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return nil, fmt.Errorf("parse CNI settings: %w", err)
 	}
 
 	return settings, nil

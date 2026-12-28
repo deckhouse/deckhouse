@@ -196,15 +196,13 @@ func (r *MachineDeploymentReconciler) deleteInfraMachineTemplates(
 	if registration.CAPIMachineTemplateKind == "" || registration.CAPIMachineTemplateAPIVersion == "" {
 		return nil
 	}
-	gv, err := schema.ParseGroupVersion(registration.CAPIMachineTemplateAPIVersion)
+	gvk, err := parseCleanupGVK(registration.CAPIMachineTemplateAPIVersion + "/" + registration.CAPIMachineTemplateKind)
 	if err != nil {
-		return fmt.Errorf("parse capiMachineTemplateAPIVersion %q: %w", registration.CAPIMachineTemplateAPIVersion, err)
+		return err
 	}
 
 	list := &unstructured.UnstructuredList{}
-	list.SetGroupVersionKind(schema.GroupVersionKind{
-		Group: gv.Group, Version: gv.Version, Kind: registration.CAPIMachineTemplateKind + "List",
-	})
+	list.SetGroupVersionKind(gvk.GroupVersion().WithKind(gvk.Kind + "List"))
 	// Live read for the same reason as in pruneStaleCAPI: the kind comes from the provider Secret
 	// and is not in cache.Options.ByObject.
 	if err := r.APIReader.List(ctx, list,

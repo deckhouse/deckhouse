@@ -21,19 +21,30 @@ import (
 )
 
 type Simple struct {
-	NamespaceVal             *string          `json:"namespace,omitempty"`
-	TypeVal                  *string          `json:"type,omitempty"`
-	CloudNameVal             *string          `json:"cloudName,omitempty"`
-	VersionVal               *string          `json:"version,omitempty"`
-	VersionsVal              *[]string        `json:"versions,omitempty"`
-	DestinationBinaryVal     *string          `json:"destinationBinary,omitempty"`
-	VMResourceTypeVal        *string          `json:"vmResourceType,omitempty"`
-	UseOpenTofuVal           *bool            `json:"useOpentofu,omitempty"`
-	InfrastructureVersionVal *string          `json:"infrastructureVersion,omitempty"`
-	VMResourceVal            *vmresource.Rule `json:"vmResource,omitempty"`
+	NamespaceVal             *string            `json:"namespace,omitempty"`
+	TypeVal                  *string            `json:"type,omitempty"`
+	CloudNameVal             *string            `json:"cloudName,omitempty"`
+	VersionVal               *string            `json:"version,omitempty"`
+	VersionsVal              *[]string          `json:"versions,omitempty"`
+	DestinationBinaryVal     *string            `json:"destinationBinary,omitempty"`
+	SourceBinaryVal          *string            `json:"artifactBinary,omitempty"`
+	VMResourceTypeVal        *string            `json:"vmResourceType,omitempty"`
+	UseOpenTofuVal           *bool              `json:"useOpentofu,omitempty"`
+	InfrastructureVersionVal *string            `json:"infrastructureVersion,omitempty"`
+	VMResourceVal            *vmresource.Rule   `json:"vmResource,omitempty"`
+	VMResourcesVal           []*vmresource.Rule `json:"-"`
+	LoadError                error              `json:"-"`
 }
 
 func (s *Simple) Validate(strictInfraVersion bool) error {
+	return s.validate(strictInfraVersion, false)
+}
+
+func (s *Simple) ValidateDescriptor() error {
+	return s.validate(false, true)
+}
+
+func (s *Simple) validate(strictInfraVersion, allowEmptyFieldEqualsValue bool) error {
 	if s.NamespaceVal == nil {
 		return fmt.Errorf("namespace is required")
 	}
@@ -74,7 +85,8 @@ func (s *Simple) Validate(strictInfraVersion bool) error {
 			if s.VMResourceVal.FieldEquals.Path == "" {
 				return fmt.Errorf("vmResource.fieldEquals.path is required when fieldEquals is set")
 			}
-			if s.VMResourceVal.FieldEquals.Value == "" {
+
+			if s.VMResourceVal.FieldEquals.Value == "" && !allowEmptyFieldEqualsValue {
 				return fmt.Errorf("vmResource.fieldEquals.value is required when fieldEquals is set")
 			}
 		}
@@ -122,6 +134,18 @@ func (s *Simple) DestinationBinary() string {
 	return *s.DestinationBinaryVal
 }
 
+func (s *Simple) HasMultipleVersions() bool {
+	return s.VersionsVal != nil && len(*s.VersionsVal) > 1
+}
+
+func (s *Simple) SourceBinary() string {
+	if s.SourceBinaryVal != nil {
+		return *s.SourceBinaryVal
+	}
+
+	return s.DestinationBinary()
+}
+
 func (s *Simple) VMResourceType() string {
 	if s.VMResourceTypeVal == nil {
 		panic("vmResourceType is required")
@@ -156,4 +180,8 @@ func (s *Simple) InfrastructureVersion() string {
 
 func (s *Simple) VMResource() *vmresource.Rule {
 	return s.VMResourceVal
+}
+
+func (s *Simple) VMResources() []*vmresource.Rule {
+	return s.VMResourcesVal
 }

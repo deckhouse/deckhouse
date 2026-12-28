@@ -20,9 +20,11 @@ import (
 	"errors"
 	"testing"
 
+	patchablevalues "github.com/deckhouse/module-sdk/pkg/patchable-values"
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	kubeclient "github.com/flant/kube-client/client"
 	"github.com/flant/shell-operator/pkg/kube/object_patch"
+	"github.com/stretchr/testify/require"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,7 +32,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	patchablevalues "github.com/deckhouse/module-sdk/pkg/patchable-values"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/pkg/log"
@@ -119,4 +121,33 @@ func TestGenerateCAPIKubeconfigWithExistingNamespace(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCAPIKubeconfigRequestsForInfraProvider(t *testing.T) {
+	values, err := patchablevalues.NewPatchableValues(map[string]any{
+		"nodeManager": map[string]any{"internal": map[string]any{
+			"capiControllerManagerEnabled": true,
+			"capsControllerManagerEnabled": true,
+			"cloudProvider":                map[string]any{"capiClusterName": "provider-cluster"},
+		}},
+	})
+	require.NoError(t, err)
+
+	provider := &v1alpha1.InfraProvider{
+		ObjectMeta: metav1.ObjectMeta{Name: "yandex", Generation: 1},
+		Status: v1alpha1.InfraProviderStatus{Conditions: []metav1.Condition{{
+			Type: v1alpha1.ConditionAccepted, Status: metav1.ConditionTrue, ObservedGeneration: 1,
+		}}},
+	}
+
+	requests := capiKubeconfigRequests(&go_hook.HookInput{Values: values}, provider)
+	require.Equal(t, []string{
+		"provider-cluster",
+		clusterAPIStaticClusterName,
+	}, requests)
+
+	provider.Status.Conditions[0].ObservedGeneration = 0
+	require.Equal(t, []string{
+		clusterAPIStaticClusterName,
+	}, capiKubeconfigRequests(&go_hook.HookInput{Values: values}, provider))
 }

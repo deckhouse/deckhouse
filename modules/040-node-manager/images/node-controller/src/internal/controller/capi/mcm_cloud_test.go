@@ -40,25 +40,52 @@ import (
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
-func TestInstanceClassSpot(t *testing.T) {
-	t.Run("spot true", func(t *testing.T) {
-		resolved := derived_status.ResolvedNodeGroup{InstanceClass: map[string]interface{}{"spot": true}}
-		assert.True(t, instanceClassSpot(resolved))
-	})
-	t.Run("spot false", func(t *testing.T) {
-		resolved := derived_status.ResolvedNodeGroup{InstanceClass: map[string]interface{}{"spot": false}}
-		assert.False(t, instanceClassSpot(resolved))
-	})
-	t.Run("no spot key", func(t *testing.T) {
-		resolved := derived_status.ResolvedNodeGroup{InstanceClass: map[string]interface{}{}}
-		assert.False(t, instanceClassSpot(resolved))
-	})
-	t.Run("no instanceClass", func(t *testing.T) {
-		assert.False(t, instanceClassSpot(derived_status.ResolvedNodeGroup{}))
-	})
-	t.Run("instanceClass resolved to null", func(t *testing.T) {
-		assert.False(t, instanceClassSpot(derived_status.ResolvedNodeGroup{CloudProcessed: true, InstanceClass: nil}))
-	})
+func TestMCMCreationTimeout(t *testing.T) {
+	tests := []struct {
+		name              string
+		providerType      string
+		fromInfraProvider bool
+		overrides         map[string]string
+		instanceClass     map[string]any
+		expTimeout        string
+	}{
+		{
+			name: "external provider spot override", providerType: "selectel", fromInfraProvider: true,
+			overrides: map[string]string{"spot": "7m"}, instanceClass: map[string]any{"spot": true}, expTimeout: "7m",
+		},
+		{
+			name: "external provider non-spot", providerType: "selectel", fromInfraProvider: true,
+			overrides: map[string]string{"spot": "7m"}, instanceClass: map[string]any{"spot": false},
+		},
+		{
+			name: "first matching override in sorted order", providerType: "selectel", fromInfraProvider: true,
+			overrides:     map[string]string{"spot": "7m", "preemptible": "3m"},
+			instanceClass: map[string]any{"spot": true, "preemptible": true}, expTimeout: "3m",
+		},
+		{
+			name: "legacy AWS spot", providerType: "aws",
+			instanceClass: map[string]any{"spot": true}, expTimeout: "5m",
+		},
+		{
+			name: "legacy AWS non-spot", providerType: "aws",
+			instanceClass: map[string]any{"spot": false},
+		},
+		{
+			name: "infrastructure AWS has no legacy fallback", providerType: "aws", fromInfraProvider: true,
+			instanceClass: map[string]any{"spot": true},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			registration := cloudprovider.Registration{
+				Type: testCase.providerType, FromInfraProvider: testCase.fromInfraProvider,
+				MachineCreationTimeoutOverrides: testCase.overrides,
+			}
+			resolved := derived_status.ResolvedNodeGroup{InstanceClass: testCase.instanceClass}
+			assert.Equal(t, testCase.expTimeout, mcmCreationTimeout(registration, resolved))
+		})
+	}
 }
 
 func TestReconcileCloudMCMs_NoCloudInstances(t *testing.T) {

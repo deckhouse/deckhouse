@@ -26,6 +26,7 @@ import (
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config/digests"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/cloud"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/cloud/fsproviderpath"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 	fsutils "github.com/deckhouse/deckhouse/dhctl/pkg/util/fs"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/image"
 )
@@ -50,23 +51,22 @@ func (p *pluginsProvider) DownloadPlugin(ctx context.Context, params cloud.Infra
 	p.m.Lock()
 	defer p.m.Unlock()
 
+	binary := params.Settings.DestinationBinary()
+	if conf.ProviderBundleDir != "" {
+		source, err := bundlePluginSource(conf.ProviderBundleDir, params)
+		if err != nil {
+			return err
+		}
+
+		return fsutils.CreateLinkIfNotExists(ctx, source, checkIsExecFile, destination)
+	}
+
 	source := fsproviderpath.GetPluginDir(p.pluginsDir, params.Settings, params.Version.Version, params.Version.Arch)
 	if _, err := os.Stat(source); err == nil {
 		return fsutils.CreateLinkIfNotExists(ctx, source, checkIsExecFile, destination)
 	}
 
 	cloudName := strings.ToLower(params.Settings.CloudName())
-	binary := params.Settings.DestinationBinary()
-
-	// An external or pinned provider's plugin ships inside its bundle, which the configuration parse
-	// unpacked. That bundle is the build to run, so the installer's own image is no substitute.
-	if conf.ProviderBundleDir != "" {
-		source = filepath.Join(conf.ProviderBundleDir, terraformManagerDir, binary)
-		if _, err := os.Stat(source); err != nil {
-			return fmt.Errorf("find infrastructure plugin in provider bundle %s: %w", conf.ProviderBundleDir, err)
-		}
-		return fsutils.CreateLinkIfNotExists(ctx, source, checkIsExecFile, destination)
-	}
 
 	// No bundle means in-tree: its terraform-manager image is named by this installer's digests.
 	dir, err := ensureInstallerImage(ctx, conf, cloudName, digests.ProviderImagesSection(cloudName), digests.TerraformManagerImage, p.download)
@@ -75,4 +75,44 @@ func (p *pluginsProvider) DownloadPlugin(ctx context.Context, params cloud.Infra
 	}
 
 	return fsutils.CreateLinkIfNotExists(ctx, filepath.Join(dir, terraformManagerDir, binary), checkIsExecFile, destination)
+}
+
+func bundlePluginSource(bundleDir string, params cloud.InfrastructurePluginProviderParams) (string, error) {
+	candiRoot := providerdir.CandiRoot(bundleDir)
+	artifactsRoot := filepath.Join(bundleDir, terraformManagerDir)
+
+	provider, found, err := providerdir.LoadProviderYAML(candiRoot)
+	if err != nil {
+		return "", err
+	}
+
+	sourceBinary := params.Settings.DestinationBinary()
+	versionedBinary := false
+
+	if found {
+		if provider.Spec.Cluster == nil || provider.Spec.Cluster.Terraform == nil {
+			return "", fmt.Errorf("provider bundle %s has no spec.cluster.terraform settings", bundleDir)
+		}
+
+		terraform := provider.Spec.Cluster.Terraform
+		sourceBinary, _ = terraformBinaryNames(terraform)
+		versionedBinary = len(terraform.Versions) > 1
+	} else if set, ok := params.Settings.(interface {
+		SourceBinary() string
+		HasMultipleVersions() bool
+	}); ok {
+		sourceBinary = set.SourceBinary()
+		versionedBinary = set.HasMultipleVersions()
+	}
+
+	if versionedBinary {
+		sourceBinary += "-v" + params.Version.Version
+	}
+
+	source := filepath.Join(artifactsRoot, sourceBinary)
+	if _, err := os.Stat(source); err != nil {
+		return "", fmt.Errorf("find infrastructure plugin in provider bundle %s: %w", bundleDir, err)
+	}
+
+	return source, nil
 }

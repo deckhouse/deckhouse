@@ -58,6 +58,12 @@ var _ = Describe("Module :: node-manager :: helm template :: standby invalid ale
 		Expect(rule.Field("spec.groups.0.rules.0.labels.severity_level").String()).To(Equal("5"))
 		Expect(rule.Field("spec.groups.0.rules.0.labels.tier").String()).To(Equal("cluster"))
 		Expect(rule.Field("spec.groups.0.rules.0.expr").String()).To(ContainSubstring("max by (node_group) (d8_node_manager_standby_invalid) > 0"))
+
+		Expect(rule.Field("spec.groups.0.rules.1.alert").String()).To(Equal("NodeGroupStandbyProviderZonesInvalid"))
+		Expect(rule.Field("spec.groups.0.rules.1.for").String()).To(Equal("5m"))
+		Expect(rule.Field("spec.groups.0.rules.1.labels.severity_level").String()).To(Equal("5"))
+		Expect(rule.Field("spec.groups.0.rules.1.labels.tier").String()).To(Equal("cluster"))
+		Expect(rule.Field("spec.groups.0.rules.1.expr").String()).To(ContainSubstring("max by (node_group) (d8_node_manager_standby_provider_zones_invalid) > 0"))
 	})
 
 	It("renders the same PrometheusRules from the EE copy of templates/monitoring.yaml", func() {

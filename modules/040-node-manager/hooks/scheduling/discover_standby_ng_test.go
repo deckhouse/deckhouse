@@ -18,8 +18,10 @@ package scheduling
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -480,6 +482,235 @@ status:
 	}
 }`, `{}`)
 	f.RegisterCRD("deckhouse.io", "v1", "NodeGroup", false)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "InfraProvider", false)
+
+	Context("InfraProvider zones", func() {
+		const provider = `
+apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: yandex
+  generation: 1
+spec:
+  machines:
+    instanceClass:
+      apiVersion: deckhouse.io/v1
+      kind: YandexInstanceClass
+    parametersRef:
+      name: d8-cloud-provider-yandex-parameters
+      namespace: d8-cloud-provider-yandex
+status:
+  conditions:
+  - type: Accepted
+    status: "True"
+    observedGeneration: 1
+`
+
+		const providerParametersSecret = `
+apiVersion: v1
+kind: Secret
+metadata:
+  name: d8-cloud-provider-yandex-parameters
+  namespace: d8-cloud-provider-yandex
+  labels:
+    infra-provider.deckhouse.io/parameters: "true"
+`
+
+		const providerParameters = providerParametersSecret + `data:
+  zones.yaml: LSBydS1jZW50cmFsMS1hCi0gcnUtY2VudHJhbDEtYg==
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: d8-cloud-provider-aardvark-parameters
+  namespace: d8-cloud-provider-other
+  labels:
+    infra-provider.deckhouse.io/parameters: "true"
+data:
+  zones.yaml: Ww==
+`
+
+		const group = `
+apiVersion: deckhouse.io/v1
+kind: NodeGroup
+metadata:
+  name: provider-zones
+spec:
+  nodeType: CloudEphemeral
+  cloudInstances:
+    standby: 100%
+    minPerZone: 0
+    maxPerZone: 1
+`
+
+		It("uses only the active incumbent parametersRef zones", func() {
+			f.BindingContexts.Set(f.KubeStateSet(provider + "\n---\n" + providerParameters + "\n---\n" + group))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0.standby").Int()).To(Equal(int64(2)))
+		})
+
+		It("ignores a referenced Secret without the parameters label", func() {
+			unlabeled := strings.Replace(providerParameters, `infra-provider.deckhouse.io/parameters: "true"`, `infra-provider.deckhouse.io/parameters: "false"`, 1)
+			f.ValuesSet("nodeManager.internal.cloudProvider.zones", []string{"a", "b", "c"})
+			f.BindingContexts.Set(f.KubeStateSet(provider + "\n---\n" + unlabeled + "\n---\n" + group))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0.standby").Int()).To(Equal(int64(3)))
+		})
+
+		runWithZones := func(providerYAML, zonesYAML, nodeGroups string) {
+			parameters := strings.Replace(providerParameters, "LSBydS1jZW50cmFsMS1hCi0gcnUtY2VudHJhbDEtYg==", base64.StdEncoding.EncodeToString([]byte(zonesYAML)), 1)
+			f.BindingContexts.Set(f.KubeStateSet(providerYAML + "\n---\n" + parameters + "\n---\n" + nodeGroups))
+			f.RunHook()
+		}
+
+		standbyCounts := func() map[string]int64 {
+			groups := f.ValuesGet("nodeManager.internal.standbyNodeGroups").Array()
+			counts := make(map[string]int64, len(groups))
+			for _, group := range groups {
+				name := group.Get("name").String()
+				Expect(counts).NotTo(HaveKey(name))
+				counts[name] = group.Get("standby").Int()
+			}
+			return counts
+		}
+
+		It("CA zones: counts a duplicate provider zone only once", func() {
+			runWithZones(provider, "- zone-a\n- zone-a\n", group)
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(standbyCounts()).To(Equal(map[string]int64{"provider-zones": 1}))
+		})
+
+		It("CA zones: reads the mapping format", func() {
+			runWithZones(provider, "zones:\n  - zone-a\n  - zone-b\n", group)
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(standbyCounts()).To(Equal(map[string]int64{"provider-zones": 2}))
+		})
+
+		const batchGroup = `
+apiVersion: deckhouse.io/v1
+kind: NodeGroup
+metadata:
+  name: batch
+spec:
+  nodeType: CloudEphemeral
+  cloudInstances:
+    zones: [zone-a]
+    standby: %d
+    minPerZone: 0
+    maxPerZone: 3
+`
+		worker := strings.Replace(group, "name: provider-zones", "name: worker", 1)
+		nodeGroups := func(batch int) string {
+			return fmt.Sprintf(batchGroup, batch) + "\n---\n" + worker
+		}
+
+		const (
+			providerZonesInvalidMetric = "d8_node_manager_standby_provider_zones_invalid"
+			standbySpecInvalidMetric   = "d8_node_manager_standby_invalid"
+		)
+		workerGaugeNames := func() []string {
+			var names []string
+			for _, op := range f.MetricsCollector.CollectedMetrics() {
+				if op.Action == operation.ActionGaugeSet && op.Labels["node_group"] == "worker" {
+					names = append(names, op.Name)
+				}
+			}
+			return names
+		}
+		expectWorkerProviderZonesInvalid := func() {
+			ExpectWithOffset(1, f.MetricsCollector.CollectedMetrics()).To(ContainElement(operation.MetricOperation{
+				Name:   providerZonesInvalidMetric,
+				Group:  providerZonesInvalidMetric,
+				Action: operation.ActionGaugeSet,
+				Value:  ptr.To(1.0),
+				Labels: map[string]string{"node_group": "worker"},
+			}))
+			ExpectWithOffset(1, workerGaugeNames()).NotTo(ContainElement(standbySpecInvalidMetric))
+		}
+
+		It("CA zones: isolates a malformed provider zone list, retains standby, and recovers", func() {
+			workerRow := func() string {
+				for _, row := range f.ValuesGet("nodeManager.internal.standbyNodeGroups").Array() {
+					if row.Get("name").String() == "worker" {
+						return row.Raw
+					}
+				}
+				return ""
+			}
+
+			const cloudProviderPath = "nodeManager.internal.cloudProvider"
+			f.ValuesSet(cloudProviderPath+".zones", []string{"legacy-zone"})
+			runWithZones(provider, "[zone-a, zone-b]", nodeGroups(1))
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(standbyCounts()).To(Equal(map[string]int64{"batch": 1, "worker": 2}))
+			lastGoodWorker := workerRow()
+
+			runWithZones(provider, "[", nodeGroups(2))
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(standbyCounts()).To(Equal(map[string]int64{"batch": 2, "worker": 2}))
+			Expect(workerRow()).To(MatchJSON(lastGoodWorker))
+			expectWorkerProviderZonesInvalid()
+
+			// Discovery may remove all provider values when it sees the rejected condition.
+			f.ValuesDelete(cloudProviderPath)
+			rejected := strings.Replace(provider, `status: "True"`, `status: "False"`, 1)
+			runWithZones(rejected, "[", nodeGroups(3))
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(standbyCounts()).To(Equal(map[string]int64{"batch": 3, "worker": 2}))
+			Expect(workerRow()).To(MatchJSON(lastGoodWorker))
+
+			const repairedZones = "[zone-a, zone-b, zone-c]"
+			Expect(f.ValuesGet(cloudProviderPath).Exists()).To(BeFalse())
+			runWithZones(rejected, repairedZones, nodeGroups(3))
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(standbyCounts()).To(Equal(map[string]int64{"batch": 3, "worker": 2}))
+			Expect(workerRow()).To(MatchJSON(lastGoodWorker))
+
+			runWithZones(provider, repairedZones, nodeGroups(3))
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(standbyCounts()).To(Equal(map[string]int64{"batch": 3, "worker": 3}))
+			Expect(f.MetricsCollector.CollectedMetrics()).To(ContainElement(operation.MetricOperation{
+				Group:  providerZonesInvalidMetric,
+				Action: operation.ActionExpireMetrics,
+			}))
+			Expect(workerGaugeNames()).NotTo(ContainElement(providerZonesInvalidMetric))
+		})
+
+		It("CA zones: signals missing zones.yaml key in provider parameters Secret", func() {
+			Expect(f.ValuesGet("nodeManager.internal.cloudProvider.zones").Exists()).To(BeFalse())
+			f.BindingContexts.Set(f.KubeStateSet(provider + "\n---\n" + providerParametersSecret + "\n---\n" + nodeGroups(1)))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(standbyCounts()).To(Equal(map[string]int64{"batch": 1}))
+			expectWorkerProviderZonesInvalid()
+		})
+
+		It("CA zones: uses legacy zones after ModuleDowngraded despite a malformed provider Secret", func() {
+			downgraded := strings.Replace(provider, `status: "True"`, "status: \"False\"\n    reason: ModuleDowngraded", 1)
+			f.ValuesSet("nodeManager.internal.cloudProvider.zones", []string{"zone-a", "zone-b", "zone-c"})
+
+			runWithZones(downgraded, "[", group)
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(standbyCounts()).To(Equal(map[string]int64{"provider-zones": 3}))
+		})
+
+		It("keeps legacy zones while the incumbent is Pending", func() {
+			pending := provider[:strings.Index(provider, "status:")]
+
+			f.ValuesSet("nodeManager.internal.cloudProvider.zones", []string{"a", "b", "c"})
+			f.BindingContexts.Set(f.KubeStateSet(pending + "\n---\n" + providerParameters + "\n---\n" + group))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("nodeManager.internal.standbyNodeGroups.0.standby").Int()).To(Equal(int64(3)))
+		})
+	})
 
 	// Example D of the standby cap: a group of max 10 with 8 Ready Nodes and 3 Ready holders asks for
 	// 5 holders, and cluster-autoscaler has started 2 Nodes for the pending ones; they are NotReady
@@ -628,6 +859,7 @@ status:
 
 			Expect(f.MetricsCollector.CollectedMetrics()).To(Equal([]operation.MetricOperation{
 				{Group: "d8_node_manager_standby_invalid", Action: operation.ActionExpireMetrics},
+				{Group: "d8_node_manager_standby_provider_zones_invalid", Action: operation.ActionExpireMetrics},
 				{
 					Name:   "d8_node_manager_standby_invalid",
 					Group:  "d8_node_manager_standby_invalid",
@@ -882,6 +1114,27 @@ func standbyTestNodeGroupWithoutStandby(maxPerZone int64) *unstructured.Unstruct
 			},
 		},
 	}}
+}
+
+func TestProviderZonesFilter(t *testing.T) {
+	result, err := providerZonesFilter(&unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Secret",
+		"metadata": map[string]any{"name": "d8-cloud-provider-yandex-parameters", "namespace": "d8-cloud-provider-yandex"},
+		"data":     map[string]any{"zones.yaml": "LSB6b25lLWEKLSB6b25lLWI="},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	zones, ok := result.(providerZones)
+	if !ok {
+		t.Fatalf("unexpected filter result: %#v", result)
+	}
+
+	if zones.Namespace != "d8-cloud-provider-yandex" || zones.Name != "d8-cloud-provider-yandex-parameters" ||
+		string(zones.ZonesYAML) != "- zone-a\n- zone-b" {
+		t.Fatalf("unexpected zones: %#v", zones)
+	}
 }
 
 func Test_standbyNodeGroupFilter_StableWithoutStandby(t *testing.T) {

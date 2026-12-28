@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"strconv"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/pkg/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
@@ -27,6 +28,8 @@ import (
 var (
 	ErrInvalidSpec = errors.New("Invalid InstanceClass spec")
 	ErrNotFound    = errors.New("Instance Type not found")
+
+	ErrUnknownCloudProvider = errors.New("Unknown cloud provider")
 )
 
 type InstanceType struct {
@@ -84,18 +87,20 @@ func NewInstanceTypesCatalog(types []InstanceType) *InstanceTypesCatalog {
 
 func (c *InstanceTypesCatalog) Get(ic instanceClass) (*InstanceType, error) {
 	iType := ic.GetType()
-	if iType == "" {
-		return nil, ErrInvalidSpec
-	}
-
-	inst, ok := c.Types[iType]
-	if ok {
-		return &inst, nil
+	if c != nil && iType != "" {
+		inst, ok := c.Types[iType]
+		if ok {
+			return &inst, nil
+		}
 	}
 
 	capacity := ic.GetCapacity()
 	if capacity != nil {
 		return capacity.ToInstanceType(), nil
+	}
+
+	if iType == "" {
+		return nil, ErrInvalidSpec
 	}
 
 	return nil, ErrNotFound
@@ -284,12 +289,18 @@ func (aic *vcdInstanceClass) ExtractCapacity(catalog *InstanceTypesCatalog) (*In
 
 type zvirtInstanceClass struct {
 	Cores          int `json:"cores"`
+	NumCPUs        int `json:"numCPUs"`
 	Memory         int `json:"memory"`
 	RootDiskSizeGb int `json:"rootDiskSizeGb"`
 }
 
 func (zic zvirtInstanceClass) ExtractCapacity(_ *InstanceTypesCatalog) (*InstanceType, error) {
-	cpuStr := strconv.FormatInt(int64(zic.Cores), 10)
+	cores := zic.Cores
+	if cores == 0 {
+		cores = zic.NumCPUs
+	}
+
+	cpuStr := strconv.FormatInt(int64(cores), 10)
 	memStr := strconv.FormatInt(int64(zic.Memory), 10)
 
 	cpuRes, err := resource.ParseQuantity(cpuStr)
@@ -312,12 +323,18 @@ func (zic zvirtInstanceClass) ExtractCapacity(_ *InstanceTypesCatalog) (*Instanc
 
 type dynamixInstanceClass struct {
 	Cores          int `json:"cores"`
+	NumCPUs        int `json:"numCPUs"`
 	Memory         int `json:"memory"`
 	RootDiskSizeGb int `json:"rootDiskSizeGb"`
 }
 
 func (d dynamixInstanceClass) ExtractCapacity(_ *InstanceTypesCatalog) (*InstanceType, error) {
-	cpuStr := strconv.FormatInt(int64(d.Cores), 10)
+	cores := d.Cores
+	if cores == 0 {
+		cores = d.NumCPUs
+	}
+
+	cpuStr := strconv.FormatInt(int64(cores), 10)
 	memStr := strconv.FormatInt(int64(d.Memory), 10)
 
 	cpuRes, err := resource.ParseQuantity(cpuStr)
@@ -489,7 +506,7 @@ func CalculateNodeTemplateCapacity(instanceClassName string, instanceClassSpec i
 		if it := capacityFromExplicitField(instanceClassSpec); it != nil {
 			return it, nil
 		}
-		return nil, errors.New("Unknown cloud provider")
+		return nil, ErrUnknownCloudProvider
 	}
 
 	data, _ := json.Marshal(instanceClassSpec)
@@ -499,4 +516,13 @@ func CalculateNodeTemplateCapacity(instanceClassName string, instanceClassSpec i
 	}
 
 	return extractor.ExtractCapacity(catalog)
+}
+
+func CalculateNodeTemplateCapacityWithRules(instanceClassName string, instanceClassSpec any, catalog *InstanceTypesCatalog, rules *v1alpha1.CapacitySpec) (*InstanceType, error) {
+	capacity, err := CalculateNodeTemplateCapacity(instanceClassName, instanceClassSpec, catalog)
+	if rules != nil && errors.Is(err, ErrUnknownCloudProvider) {
+		return capacityFromRules(instanceClassSpec, catalog, rules)
+	}
+
+	return capacity, err
 }

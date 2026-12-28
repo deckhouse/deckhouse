@@ -18,16 +18,20 @@ package derived_status
 
 import (
 	"context"
+	"errors"
 	"testing"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	providermock "github.com/deckhouse/node-controller/internal/cloudprovider/mock"
@@ -312,4 +316,296 @@ func TestBuildSnapshot_UnreadableSourceAborts(t *testing.T) {
 	_, err := s.BuildSnapshot(t.Context(), ng, cloudprovider.Registration{})
 
 	require.ErrorContains(t, err, "read cluster uuid configmap")
+}
+
+func TestBuildSnapshot_InfraProviderCapacityPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		engine     string
+		backed     bool
+		minPerZone int32
+	}{
+		{name: "legacy registration", engine: EngineCAPI},
+		{name: "InfraProvider registration", engine: EngineCAPI, backed: true},
+		{name: "CAPI checksum", engine: EngineCAPI, backed: true, minPerZone: 1},
+		{name: "MCM legacy registration", engine: engineMCM},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := capacityRulesProvider()
+			spec := map[string]any{"vcpu": int64(4), "ram": int64(8192)}
+			registrationData := validCAPIRegistrationData
+			if tc.engine == engineMCM {
+				registrationData = validMCMRegistrationData
+			}
+			s, ng, reg := newCapacityRulesFixtureWithRegistration(t, provider, spec, nil, tc.backed, registrationData)
+			ng.Spec.CloudInstances.MinPerZone = tc.minPerZone
+
+			snap, err := s.BuildSnapshot(t.Context(), ng, reg)
+			require.NoError(t, err)
+			require.Equal(t, tc.engine, snap.Engine)
+			require.NoError(t, snap.CapacityErr)
+			require.NoError(t, snap.TemplateCapacityErr)
+			require.NotNil(t, snap.TemplateCapacity)
+			require.Equal(t, "4", snap.TemplateCapacity.CPU.String())
+			require.Equal(t, "8Gi", snap.TemplateCapacity.Memory.String())
+			require.Equal(t, "50Gi", snap.TemplateCapacity.BootDisk.String())
+
+			resolved, validationErr, err := s.ResolveNodeGroup(t.Context(), ng, reg)
+			require.NoError(t, err)
+			require.Empty(t, validationErr)
+			require.True(t, resolved.CloudProcessed)
+			if tc.minPerZone == 0 {
+				require.NotNil(t, snap.Capacity)
+				require.Equal(t, "4", snap.Capacity.CPU.String())
+				require.Equal(t, "8Gi", snap.Capacity.Memory.String())
+				require.True(t, snap.Capacity.RootDisk.IsZero(), "boot disk must not alter published rootDisk")
+				require.NotNil(t, resolved.NodeCapacity)
+			} else {
+				require.Nil(t, snap.Capacity)
+				require.Nil(t, resolved.NodeCapacity)
+				require.NotContains(t, resolved.ToMap(), "nodeCapacity", "the key would alter configurationChecksum")
+			}
+		})
+	}
+}
+
+func TestBuildSnapshot_InfraProviderCapacityRuleSources(t *testing.T) {
+	t.Run("nested fields and units", func(t *testing.T) {
+		provider := capacityRulesProvider()
+		rules := provider.Spec.Machines.InstanceClass.Capacity
+		rules.CPU.Field = "hardware.cpu"
+		rules.Memory.Field = "hardware.memory"
+		rules.RootDisk.Field = "hardware.disk"
+		spec := map[string]any{"hardware": map[string]any{"cpu": int64(6), "memory": int64(12288), "disk": int64(80)}}
+		s, ng, reg := newCapacityRulesFixture(t, provider, spec, nil, false)
+		requireRuleCapacity(t, s, ng, reg, "6", "12Gi", "80Gi")
+	})
+
+	t.Run("instance type catalog", func(t *testing.T) {
+		provider := capacityRulesProvider()
+		provider.Spec.Machines.InstanceClass.Capacity = &v1alpha1.CapacitySpec{
+			InstanceType: &v1alpha1.CapacityFieldSpec{Field: "hardware.flavor"},
+		}
+		spec := map[string]any{"hardware": map[string]any{"flavor": "example.large"}}
+		catalog := []any{map[string]any{"name": "example.large", "cpu": "12", "memory": "24Gi", "rootDisk": "100Gi"}}
+		s, ng, reg := newCapacityRulesFixture(t, provider, spec, catalog, false)
+		requireRuleCapacity(t, s, ng, reg, "12", "24Gi", "100Gi")
+	})
+
+	for _, field := range []string{"vcpu", "ram"} {
+		t.Run("required field "+field, func(t *testing.T) {
+			provider := capacityRulesProvider()
+			spec := map[string]any{"vcpu": int64(4), "ram": int64(8192)}
+			value := spec[field]
+			delete(spec, field)
+			s, ng, reg := newCapacityRulesFixture(t, provider, spec, nil, false)
+			requireUnresolvedRuleCapacity(t, s, ng, reg)
+
+			// With the missing field restored, the same rules must resolve.
+			spec[field] = value
+			s, ng, reg = newCapacityRulesFixture(t, provider, spec, nil, false)
+			requireRuleCapacity(t, s, ng, reg, "4", "8Gi", "50Gi")
+		})
+	}
+
+	t.Run("explicit capacity overrides rules", func(t *testing.T) {
+		provider := capacityRulesProvider()
+		spec := map[string]any{
+			"vcpu": int64(4), "ram": int64(8192),
+			"capacity": map[string]any{"cpu": "10", "memory": "20Gi"},
+		}
+		s, ng, reg := newCapacityRulesFixture(t, provider, spec, nil, false)
+		snap, err := s.BuildSnapshot(t.Context(), ng, reg)
+		require.NoError(t, err)
+		require.NoError(t, snap.CapacityErr)
+		require.NotNil(t, snap.Capacity)
+		require.Equal(t, "10", snap.Capacity.CPU.String())
+		require.Equal(t, "20Gi", snap.Capacity.Memory.String())
+
+		// The rules must be usable once the explicit capacity is removed.
+		delete(spec, "capacity")
+		s, ng, reg = newCapacityRulesFixture(t, provider, spec, nil, false)
+		requireRuleCapacity(t, s, ng, reg, "4", "8Gi", "50Gi")
+	})
+}
+
+func TestBuildSnapshot_InfraProviderCapacityInvalidRootDisk(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{name: "malformed", value: "invalid"},
+		{name: "negative", value: int64(-1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := map[string]any{"vcpu": int64(4), "ram": int64(8192), "diskSizeGB": tc.value}
+			s, ng, reg := newCapacityRulesFixture(t, capacityRulesProvider(), spec, nil, false)
+
+			snap, err := s.BuildSnapshot(t.Context(), ng, reg)
+			require.NoError(t, err)
+			require.ErrorContains(t, snap.CapacityErr, "resolve root disk capacity")
+			require.ErrorContains(t, snap.CapacityErr, "diskSizeGB")
+			require.Nil(t, snap.Capacity)
+		})
+	}
+}
+
+func TestBuildSnapshot_InfraProviderCapacityLookupIsLazyForBuiltInClass(t *testing.T) {
+	provider := capacityRulesProvider()
+	provider.Name = "aws"
+	provider.Spec.Machines.InstanceClass.Kind = "AWSInstanceClass"
+	spec := map[string]any{"instanceType": "m5.large"}
+	catalog := []any{map[string]any{"name": "m5.large", "cpu": "2", "memory": "8Gi", "rootDisk": "30Gi"}}
+	s, ng, reg := newCapacityRulesFixture(t, provider, spec, catalog, false)
+
+	var infraProviderLists int
+	s.Client = interceptor.NewClient(s.Client.(client.WithWatch), interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, typed := list.(*cloudprovider.InfraProviderList); typed || list.GetObjectKind().GroupVersionKind().Kind == "InfraProviderList" {
+				infraProviderLists++
+				return errors.New("InfraProvider list unavailable")
+			}
+			return c.List(ctx, list, opts...)
+		},
+	})
+
+	snap, err := s.BuildSnapshot(t.Context(), ng, reg)
+	require.NoError(t, err)
+	require.Zero(t, infraProviderLists)
+	require.NoError(t, snap.CapacityErr)
+	require.NotNil(t, snap.Capacity)
+	require.Equal(t, "2", snap.Capacity.CPU.String())
+	require.Equal(t, "8Gi", snap.Capacity.Memory.String())
+}
+
+func TestBuildSnapshot_InfraProviderCapacityRuleGates(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mutate   func(*v1alpha1.InfraProvider)
+		rollback bool
+	}{
+		{name: "rejected", mutate: func(p *v1alpha1.InfraProvider) {
+			p.Status.Conditions[0].Status = metav1.ConditionFalse
+		}},
+		{name: "stale Accepted condition", mutate: func(p *v1alpha1.InfraProvider) {
+			p.Status.Conditions[0].ObservedGeneration = p.Generation - 1
+		}},
+		{name: "missing Accepted condition", mutate: func(p *v1alpha1.InfraProvider) {
+			p.Status.Conditions = nil
+		}},
+		{name: "ModuleDowngraded snapshot", rollback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := capacityRulesProvider()
+			if tc.mutate != nil {
+				tc.mutate(provider)
+			}
+			spec := map[string]any{"vcpu": int64(4), "ram": int64(8192)}
+			if !tc.rollback {
+				s, ng, reg := newCapacityRulesFixture(t, provider, spec, nil, false)
+				requireUnresolvedRuleCapacity(t, s, ng, reg)
+			}
+			s, ng, reg := newCapacityRulesFixture(t, provider, spec, nil, true)
+			reg.Snapshot.ModuleDowngraded = tc.rollback
+			requireUnresolvedRuleCapacity(t, s, ng, reg)
+
+			// The gate, not the class or its rules, is the only thing blocking capacity.
+			s, ng, reg = newCapacityRulesFixture(t, capacityRulesProvider(), spec, nil, true)
+			requireRuleCapacity(t, s, ng, reg, "4", "8Gi", "50Gi")
+		})
+	}
+}
+
+func capacityRulesProvider() *v1alpha1.InfraProvider {
+	return &v1alpha1.InfraProvider{
+		ObjectMeta: metav1.ObjectMeta{Name: "example", Generation: 2},
+		Spec: v1alpha1.InfraProviderSpec{Machines: v1alpha1.MachinesSpec{
+			InstanceClass: v1alpha1.InstanceClassSpec{
+				Kind: "ExampleInstanceClass", APIVersion: "deckhouse.io/v1",
+				Capacity: &v1alpha1.CapacitySpec{
+					CPU:      &v1alpha1.CapacityFieldSpec{Field: "vcpu"},
+					Memory:   &v1alpha1.CapacityFieldSpec{Field: "ram", Unit: "Mi"},
+					RootDisk: &v1alpha1.CapacityFieldSpec{Field: "diskSizeGB", Unit: "Gi", Default: "50Gi"},
+				},
+			},
+		}},
+		Status: v1alpha1.InfraProviderStatus{
+			ObservedGeneration: 2,
+			Conditions: []metav1.Condition{
+				{Type: v1alpha1.ConditionAccepted, Status: metav1.ConditionTrue, ObservedGeneration: 2, Reason: "Valid"},
+			},
+		},
+	}
+}
+
+func newCapacityRulesFixture(t *testing.T, provider *v1alpha1.InfraProvider, spec map[string]any, catalog []any, backed bool) (*Service, *v1.NodeGroup, cloudprovider.Registration) {
+	t.Helper()
+	return newCapacityRulesFixtureWithRegistration(t, provider, spec, catalog, backed, validCAPIRegistrationData)
+}
+
+func newCapacityRulesFixtureWithRegistration(t *testing.T, provider *v1alpha1.InfraProvider, spec map[string]any, catalog []any, backed bool, registrationData func(string, string, string) map[string][]byte) (*Service, *v1.NodeGroup, cloudprovider.Registration) {
+	t.Helper()
+
+	scheme := newTestScheme(t)
+	cloudprovider.AddInfraProviderToScheme(scheme)
+	kind := provider.Spec.Machines.InstanceClass.Kind
+	gvk := schema.GroupVersionKind{Group: instanceClassGroup, Version: "v1", Kind: kind}
+	scheme.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
+	scheme.AddKnownTypeWithName(gvk.GroupVersion().WithKind(kind+"List"), &unstructured.UnstructuredList{})
+	ic := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
+	ic.SetGroupVersionKind(gvk)
+	ic.SetName("worker")
+
+	objects := []client.Object{provider, ic, kubernetesSourceConfigMap(k8sversions.Default().MajorMinor)}
+	if !backed {
+		objects = append(objects, providermock.DefaultRegistration(registrationData(provider.Name, kind, "v1")))
+	}
+	if catalog != nil {
+		catalogGVK := schema.GroupVersionKind{Group: instanceClassGroup, Version: instanceTypesCatalogVersion, Kind: "InstanceTypesCatalog"}
+		scheme.AddKnownTypeWithName(catalogGVK, &unstructured.Unstructured{})
+		obj := &unstructured.Unstructured{Object: map[string]any{"instanceTypes": catalog}}
+		obj.SetGroupVersionKind(catalogGVK)
+		obj.SetName(instanceTypesCatalogName)
+		objects = append(objects, obj)
+	}
+	s := &Service{Client: fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()}
+	ng := &v1.NodeGroup{ObjectMeta: metav1.ObjectMeta{Name: "worker"}}
+	ng.Spec.NodeType = v1.NodeTypeCloudEphemeral
+	ng.Spec.CloudInstances = &v1.CloudInstancesSpec{ClassReference: v1.ClassReference{Kind: kind, Name: "worker"}, MaxPerZone: 3}
+
+	if !backed {
+		reg := testProvider(t, s, ng) // Wave 1 uses the legacy registration even when an InfraProvider exists.
+		require.Nil(t, reg.Snapshot)
+		return s, ng, reg
+	}
+	// Supply an InfraProvider-backed registration directly so that pending and downgrade
+	// snapshots also reach the capacity consumer rather than being filtered out by the catalog.
+	reg, err := cloudprovider.DecodeRegistration(registrationData(provider.Name, kind, "v1"))
+	require.NoError(t, err)
+	reg.FromInfraProvider = true
+	reg.Snapshot = &cloudprovider.ValidatedSnapshot{Provider: provider}
+	return s, ng, reg
+}
+
+func requireRuleCapacity(t *testing.T, s *Service, ng *v1.NodeGroup, reg cloudprovider.Registration, cpu, memory, bootDisk string) {
+	t.Helper()
+	snap, err := s.BuildSnapshot(t.Context(), ng, reg)
+	require.NoError(t, err)
+	require.NoError(t, snap.CapacityErr, "the incumbent's current Accepted rules should resolve capacity")
+	require.NotNil(t, snap.Capacity)
+	require.Equal(t, cpu, snap.Capacity.CPU.String())
+	require.Equal(t, memory, snap.Capacity.Memory.String())
+	require.Equal(t, bootDisk, snap.Capacity.BootDisk.String())
+}
+
+func requireUnresolvedRuleCapacity(t *testing.T, s *Service, ng *v1.NodeGroup, reg cloudprovider.Registration) {
+	t.Helper()
+	snap, err := s.BuildSnapshot(t.Context(), ng, reg)
+	require.NoError(t, err)
+	require.Error(t, snap.CapacityErr)
+	require.Nil(t, snap.Capacity)
+	resolved, validationErr, err := s.ResolveNodeGroup(t.Context(), ng, reg)
+	require.NoError(t, err)
+	require.Contains(t, validationErr, "ScaleFromZero will not work")
+	require.False(t, resolved.CloudProcessed)
 }

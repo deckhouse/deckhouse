@@ -37,7 +37,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	sigsyaml "sigs.k8s.io/yaml"
 
+	infrav1alpha1 "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
+
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	"github.com/deckhouse/node-controller/internal/network"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
@@ -837,4 +840,90 @@ func TestReadBootTimeNTPServers(t *testing.T) {
 	// masters keep the servers they have.
 	_, err = (&sourceReader{Reader: published("servers: [")}).readBootTimeNTPServers(t.Context())
 	require.Error(t, err)
+}
+
+func TestNetworkCIDRSourceReadsModuleConfigOnlyProvider(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, corev1.AddToScheme(scheme))
+	cloudprovider.AddInfraProviderToScheme(scheme)
+
+	moduleConfigGVK := network.ModuleConfigGVK()
+	scheme.AddKnownTypeWithName(moduleConfigGVK, &unstructured.Unstructured{})
+	scheme.AddKnownTypeWithName(moduleConfigGVK.GroupVersion().WithKind("ModuleConfigList"), &unstructured.UnstructuredList{})
+
+	provider := &infrav1alpha1.InfraProvider{
+		ObjectMeta: metav1.ObjectMeta{Name: "yandex", Generation: 1},
+		Spec: infrav1alpha1.InfraProviderSpec{
+			Machines: infrav1alpha1.MachinesSpec{InstanceClass: infrav1alpha1.InstanceClassSpec{Kind: "YandexInstanceClass"}},
+			Configuration: &infrav1alpha1.ConfigurationSpec{
+				ModuleConfig: &infrav1alpha1.ModuleConfigReference{Name: "cloud-provider-yandex"},
+			},
+			Cluster: &infrav1alpha1.ClusterSpec{NodeNetwork: infrav1alpha1.FieldSpec{
+				Field: "nodeNetworkCIDR", Section: infrav1alpha1.SectionLayout,
+			}},
+		},
+	}
+	parameters := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "d8-cloud-provider-yandex-parameters", Namespace: "d8-cloud-provider-yandex"},
+		Data:       map[string][]byte{"configSource": []byte("moduleConfig")},
+	}
+	provider.Status.Conditions = []metav1.Condition{{
+		Type: infrav1alpha1.ConditionAccepted, Status: metav1.ConditionTrue, ObservedGeneration: 1, Reason: "Valid",
+	}}
+	moduleConfig := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "deckhouse.io/v1alpha1", "kind": "ModuleConfig",
+		"metadata": map[string]any{"name": "cloud-provider-yandex"},
+		"spec": map[string]any{
+			"enabled": true,
+			"settings": map[string]any{
+				"layout": "WithoutNAT",
+				"nodes": map[string]any{"parameters": map[string]any{
+					"withoutNAT": map[string]any{"nodeNetworkCIDR": "10.240.0.0/16"},
+				}},
+			},
+		},
+	}}
+	r := &sourceReader{Reader: fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, parameters, moduleConfig).Build()}
+	cidrs, err := r.readInternalNetworkCIDRs(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{"10.240.0.0/16"}, cidrs)
+
+	legacy := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: providerConfigSecretName, Namespace: kubeSystemNS},
+		Data: map[string][]byte{providerConfigKey: []byte(
+			"kind: YandexClusterConfiguration\nnodeNetworkCIDR: 10.241.32.0/20\n")},
+	}
+	provider.Status.Conditions = nil
+	r = &sourceReader{Reader: fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, parameters, moduleConfig, legacy).Build()}
+	cidrs, err = r.readInternalNetworkCIDRs(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{"10.241.32.0/20"}, cidrs, "Pending keeps the legacy source active")
+
+	provider.Status.Conditions = []metav1.Condition{{
+		Type: infrav1alpha1.ConditionAccepted, Status: metav1.ConditionFalse, ObservedGeneration: 1, Reason: "Rejected",
+	}}
+	r = &sourceReader{Reader: fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, parameters, moduleConfig, legacy).Build()}
+	_, err = r.readInternalNetworkCIDRs(t.Context())
+	require.ErrorContains(t, err, "not Accepted")
+
+	provider.Status.Conditions[0].Reason = "ModuleDowngraded"
+	r = &sourceReader{Reader: fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, parameters, moduleConfig, legacy).Build()}
+	cidrs, err = r.readInternalNetworkCIDRs(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{"10.241.32.0/20"}, cidrs, "a current module downgrade restores the legacy source")
+
+	provider.Status.Conditions[0].ObservedGeneration = 0
+	r = &sourceReader{Reader: fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, parameters, moduleConfig, legacy).Build()}
+	_, err = r.readInternalNetworkCIDRs(t.Context())
+	require.ErrorContains(t, err, "not Accepted", "a stale downgrade is not authoritative")
+
+	provider.Status.Conditions[0].ObservedGeneration = 1
+	provider.Status.Conditions[0].Status = metav1.ConditionTrue
+	newcomer := provider.DeepCopy()
+	newcomer.Name = "aaa-newcomer"
+	newcomer.CreationTimestamp = metav1.Now()
+	r = &sourceReader{Reader: fake.NewClientBuilder().WithScheme(scheme).WithObjects(provider, newcomer, parameters, moduleConfig).Build()}
+	cidrs, err = r.readInternalNetworkCIDRs(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{"10.240.0.0/16"}, cidrs, "the oldest provider remains incumbent")
 }

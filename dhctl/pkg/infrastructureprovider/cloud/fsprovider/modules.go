@@ -28,6 +28,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/cloud"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/cloud/fsproviderpath"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 )
 
 const (
@@ -80,26 +81,18 @@ func (p *modulesProvider) DownloadSpecs(ctx context.Context, _ cloud.DownloadSpe
 
 func (p *modulesProvider) copyDir(ctx context.Context, dir string, params cloud.DownloadModulesParams, destination string) error {
 	cloudName := strings.ToLower(params.Settings.CloudName())
-	sourceDir := path.Join(
-		p.cloudProviderDir,
-		cloudName,
-		dir,
-	)
+	localSourceDir := path.Join(p.cloudProviderDir, cloudName, dir)
+
+	sourceDir := localSourceDir
+	if p.providerBundleDir != "" {
+		sourceDir = path.Join(providerdir.CandiRoot(p.providerBundleDir), dir)
+	}
 
 	destinationDir := path.Join(destination, dir)
 
 	stat, err := os.Stat(sourceDir)
-	// Fall back to the unpacked provider bundle ({layouts,terraform-modules} at its root).
 	if os.IsNotExist(err) && p.providerBundleDir != "" {
-		candiDir := sourceDir
-		sourceDir = path.Join(p.providerBundleDir, dir)
-		stat, err = os.Stat(sourceDir)
-		if err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("read %s of the provider bundle: %w", dir, err)
-		}
-		if os.IsNotExist(err) {
-			err = fmt.Errorf("find %s of provider %s in %s or %s: %w", dir, cloudName, candiDir, sourceDir, fs.ErrNotExist)
-		}
+		err = fmt.Errorf("find %s of provider %s in %s or pinned bundle %s: %w", dir, cloudName, localSourceDir, sourceDir, fs.ErrNotExist)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		if dir == infraModulesDir {

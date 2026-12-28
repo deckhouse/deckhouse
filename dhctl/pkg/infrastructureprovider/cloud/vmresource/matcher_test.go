@@ -122,6 +122,32 @@ func TestMatch(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "empty comparison does not match a field missing from both snapshots",
+			rule: &Rule{
+				Type:        "kubernetes_manifest",
+				FieldEquals: &FieldEquals{Path: "manifest.kind", Value: ""},
+			},
+			rc: plan.ResourceChange{
+				Type:   "kubernetes_manifest",
+				Change: plan.ChangeOp{Before: map[string]any{}, After: map[string]any{}},
+			},
+			want: false,
+		},
+		{
+			name: "empty comparison matches a present empty string",
+			rule: &Rule{
+				Type:        "kubernetes_manifest",
+				FieldEquals: &FieldEquals{Path: "manifest.kind", Value: ""},
+			},
+			rc: plan.ResourceChange{
+				Type: "kubernetes_manifest",
+				Change: plan.ChangeOp{Before: map[string]any{
+					"manifest": map[string]any{"kind": ""},
+				}},
+			},
+			want: true,
+		},
+		{
 			name: "pure delete carries the kind in Before only",
 			rule: &Rule{
 				Type:        "kubernetes_manifest",

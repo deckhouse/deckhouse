@@ -79,7 +79,28 @@ webhooks:
     resources:
     - staticinstances
     scope: Cluster
-{{- if (((.Values.global).clusterConfiguration).cloud) }}
+{{- $instanceClassKind := dig "internal" "cloudProvider" "instanceClassKind" "" .Values.nodeManager }}
+{{- $instanceClassAPIVersion := dig "internal" "cloudProvider" "instanceClassAPIVersion" "deckhouse.io/v1" .Values.nodeManager | default "deckhouse.io/v1" }}
+{{- $instanceClassAPIVersions := splitList "/" $instanceClassAPIVersion }}
+{{- $instanceClassAPIGroup := "deckhouse.io" }}
+{{- $instanceClassServedVersion := $instanceClassAPIVersion }}
+{{- if eq (len $instanceClassAPIVersions) 2 }}
+  {{- $instanceClassAPIGroup = index $instanceClassAPIVersions 0 }}
+  {{- $instanceClassServedVersion = index $instanceClassAPIVersions 1 }}
+{{- end }}
+{{- $instanceClassResource := dig "internal" "cloudProvider" "instanceClassResource" "" .Values.nodeManager }}
+{{- if not $instanceClassResource }}
+  {{- if $instanceClassKind }}
+    {{- $instanceClassResource = printf "%ss" ($instanceClassKind | lower) }}
+    {{- if hasSuffix "Class" $instanceClassKind }}
+      {{- $instanceClassResource = printf "%sclasses" (trimSuffix "Class" $instanceClassKind | lower) }}
+    {{- end }}
+  {{- else if (((.Values.global).clusterConfiguration).cloud) }}
+    {{- $instanceClassResource = printf "%sinstanceclasses" (.Values.global.clusterConfiguration.cloud.provider | lower) }}
+    {{- $instanceClassServedVersion = "*" }}
+  {{- end }}
+{{- end }}
+{{- if $instanceClassResource }}
 - name: instanceclass.validation.node-controller.deckhouse.io
   admissionReviewVersions:
   - v1
@@ -94,13 +115,13 @@ webhooks:
   sideEffects: None
   rules:
   - apiGroups:
-    - deckhouse.io
+    - {{ $instanceClassAPIGroup | quote }}
     apiVersions:
-    - "*"
+    - {{ $instanceClassServedVersion | quote }}
     operations:
     - DELETE
     resources:
-    - {{ .Values.global.clusterConfiguration.cloud.provider | lower }}instanceclasses
+    - {{ $instanceClassResource | quote }}
     scope: Cluster
 {{- end }}
 - name: nodestaticpodrequest.validation.node-controller.deckhouse.io

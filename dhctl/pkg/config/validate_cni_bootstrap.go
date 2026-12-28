@@ -22,6 +22,7 @@ import (
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	"sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/input"
 )
 
@@ -29,7 +30,7 @@ import (
 // payload to cni-relevant docs, extract cluster intent without re-running
 // OpenAPI validation (schema validation is Layer 2's job), then surface the
 // CNI mismatch — if any — against the provider's cni-bootstrap.yml.
-func validateCNIBootstrap(ctx context.Context, payload string, _ *SchemaStore, _ ...ValidateOption) *ValidationError {
+func validateCNIBootstrap(ctx context.Context, payload string, store *SchemaStore, opts ...ValidateOption) *ValidationError {
 	filtered := filterCNIRelevantDocs(payload)
 	if filtered == "" {
 		return nil
@@ -40,7 +41,21 @@ func validateCNIBootstrap(ctx context.Context, payload string, _ *SchemaStore, _
 		// analyze. Layer 1/2 already saw the original payload.
 		return nil
 	}
-	analysis, err := AnalyzeCNIBootstrap(ctx, meta, nil)
+
+	validateOpts := applyOptions(opts...)
+
+	globalOptions := &options.GlobalOptions{}
+	if store != nil {
+		globalOptions.CandiDir = store.candiDir
+	}
+
+	meta.ProviderBundleDir = validateOpts.providerBundleDir
+	if err := loadInfraProviderDescriptor(meta, globalOptions); err != nil {
+		dhlog.FromContext(ctx).WarnContext(ctx, fmt.Sprintf("cni-bootstrap provider.yaml loading skipped: %v", err))
+		return nil
+	}
+
+	analysis, err := AnalyzeCNIBootstrap(ctx, meta, globalOptions)
 	if err != nil {
 		// Installer-side error (missing/broken cni-bootstrap.yml, missing
 		// cni-* schema, recommended MC failing OpenAPI). Log and skip — not
@@ -96,6 +111,8 @@ func filterCNIRelevantDocs(payload string) string {
 			hasCluster = true
 			keep = append(keep, doc)
 		case index.Kind == ModuleConfigKind && strings.HasPrefix(index.Metadata.Name, "cni-"):
+			keep = append(keep, doc)
+		case index.Kind == ModuleConfigKind && strings.HasPrefix(index.Metadata.Name, "cloud-provider-"):
 			keep = append(keep, doc)
 		case strings.HasSuffix(index.Kind, "ClusterConfiguration") &&
 			index.Kind != StaticClusterConfigurationKind &&

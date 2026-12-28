@@ -1,0 +1,42 @@
+apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: gcp
+spec:
+  configuration:
+    clusterConfiguration:
+      kind: GCPClusterConfiguration
+  cluster:
+    nodeNetwork:
+      field: subnetworkCIDR
+    sshPublicKey:
+      field: sshKey
+    vmResources:
+    - type: google_compute_instance
+    terraform:
+      tool: terraform
+      namespace: hashicorp
+      type: google
+      sourceBinaryName: terraform-provider-gcp
+      binaryName: terraform-provider-google
+      versions:
+      - version: 4.85.0
+    cni:
+      settings:
+        tunnelMode: VXLAN
+        masqueradeMode: BPF
+  machines:
+    bashible: {}
+    instanceClass:
+      kind: GCPInstanceClass
+      capacity:
+        instanceType:
+          field: machineType
+        rootDisk:
+          field: diskSizeGb
+          unit: Gi
+          default: 50Gi
+    engines:
+      mcm:
+        machineClass:
+          kind: GCPMachineClass

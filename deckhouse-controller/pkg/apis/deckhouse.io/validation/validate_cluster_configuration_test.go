@@ -21,7 +21,72 @@ import (
 
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
+
+	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
 )
+
+func TestValidateClusterConfigurationAllowsBundleOnlyProvider(t *testing.T) {
+	store := config.NewSchemaStore(nil)
+	require.NoError(t, store.UploadByPath("../../../../../candi/openapi/cluster_configuration.yaml"))
+	t.Cleanup(func() {
+		require.NoError(t, store.UploadByPath("../../../../../modules/040-node-manager/candi/openapi/cluster_configuration.yaml"))
+	})
+
+	result, err := validateClusterConfiguration(t.Context(), []byte(`
+apiVersion: deckhouse.io/v1
+kind: ClusterConfiguration
+clusterType: Cloud
+cloud:
+  provider: Selectel
+  prefix: selectel-test
+podSubnetCIDR: 10.111.0.0/16
+serviceSubnetCIDR: 10.222.0.0/16
+kubernetesVersion: "Automatic"
+clusterDomain: "cluster.local"
+`))
+	require.NoError(t, err)
+	require.True(t, result.Valid, result.Message)
+}
+
+func TestValidateClusterConfigurationProviderNameGrammar(t *testing.T) {
+	store := config.NewSchemaStore(nil)
+	require.NoError(t, store.UploadByPath("../../../../../candi/openapi/cluster_configuration.yaml"))
+	t.Cleanup(func() {
+		require.NoError(t, store.UploadByPath("../../../../../modules/040-node-manager/candi/openapi/cluster_configuration.yaml"))
+	})
+
+	for _, tc := range []struct {
+		provider string
+		valid    bool
+	}{
+		{provider: "Selectel", valid: true},
+		{provider: "My-Cloud", valid: true},
+		{provider: "VKCloud", valid: true},
+		{provider: "Acme-", valid: false},
+		{provider: "Foo--Bar", valid: false},
+		{provider: "-Acme", valid: false},
+		{provider: "custom_provider", valid: false},
+		{provider: "A", valid: false},
+		{provider: "1Cloud", valid: false},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			result, err := validateClusterConfiguration(t.Context(), []byte(`
+apiVersion: deckhouse.io/v1
+kind: ClusterConfiguration
+clusterType: Cloud
+cloud:
+  provider: `+tc.provider+`
+  prefix: test-prefix
+podSubnetCIDR: 10.111.0.0/16
+serviceSubnetCIDR: 10.222.0.0/16
+kubernetesVersion: "Automatic"
+clusterDomain: "cluster.local"
+`))
+			require.NoError(t, err)
+			require.Equal(t, tc.valid, result.Valid, "provider=%q msg=%s", tc.provider, result.Message)
+		})
+	}
+}
 
 func TestValidateUnsafeConfigChanges_NetworkDefaults(t *testing.T) {
 	tests := []struct {

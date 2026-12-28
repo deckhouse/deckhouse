@@ -45,7 +45,16 @@ func DefaultVersionContentProvider(ctx context.Context, s settings.ProviderSetti
 
 	dhlog.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("No custom version choicer for provider %s. Using default", provider))
 
-	return func(_ context.Context, settings settings.ProviderSettings, _ *config.MetaConfig) ([]byte, string, error) {
+	return func(_ context.Context, settings settings.ProviderSettings, metaConfig *config.MetaConfig) ([]byte, string, error) {
+		selected, found, err := config.TerraformVersionForMetaConfig(metaConfig)
+		if err != nil {
+			return nil, "", err
+		}
+
+		if found {
+			return version.GetVersionContent(s, selected), selected, nil
+		}
+
 		versions := settings.Versions()
 		l := len(versions)
 		if l != 1 {

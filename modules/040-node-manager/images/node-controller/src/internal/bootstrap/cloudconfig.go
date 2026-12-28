@@ -46,7 +46,16 @@ func RenderCloudConfig(in Input) ([]byte, error) {
 
 	var out bytes.Buffer
 	out.WriteString("#cloud-config\n")
-	if in.Provider == "azure" {
+
+	if in.CloudConfigMounts != nil {
+		out.WriteString("mounts:\n")
+
+		for _, mount := range in.CloudConfigMounts {
+			out.WriteString("- ")
+			out.WriteString(mount)
+			out.WriteString("\n")
+		}
+	} else if in.Provider == "azure" {
 		out.WriteString(azureMounts)
 	}
 	writeCloudConfigBody(&out, string(script), in)

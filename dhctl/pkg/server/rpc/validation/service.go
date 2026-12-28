@@ -44,6 +44,7 @@ func optionsFromRequest(opts *pb.ValidateOptions) []config.ValidateOption {
 		config.ValidateOptionStrictUnmarshal(opts.StrictUnmarshal),
 		config.ValidateOptionValidateExtensions(opts.ValidateExtensions),
 		config.ValidateOptionRequiredSSHHost(opts.RequiredSshHost),
+		config.ValidateOptionDeferProviderValidation(true),
 	}
 }
 

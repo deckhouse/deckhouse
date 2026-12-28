@@ -30,6 +30,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/module/controlplane"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/telemetry"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/fs"
@@ -81,7 +82,7 @@ func PrepareBundle(
 	}
 	logTemplatesData(ctx, "bashible", bashibleData)
 
-	if err := PrepareBashibleBundle(ctx, templateController, bashibleData, metaConfig.ProviderName, devicePath, globalOptions); err != nil {
+	if err := PrepareBashibleBundle(ctx, templateController, bashibleData, metaConfig.ProviderName, metaConfig.ProviderBundleDir, devicePath, globalOptions); err != nil {
 		return err
 	}
 
@@ -95,12 +96,25 @@ func PrepareBundle(
 	return templateController.RenderBashBooster(bashboosterDir, bashibleDir, bashibleData)
 }
 
+func resolveProviderBashibleDir(candiDir, provider, providerBundleDir string) string {
+	if providerBundleDir != "" {
+		return filepath.Join(providerdir.CandiRoot(providerBundleDir), "bashible")
+	}
+
+	if provider != "" {
+		return filepath.Join(candiDir, "cloud-providers", provider, "bashible")
+	}
+
+	return ""
+}
+
 //nolint:prealloc
 func PrepareBashibleBundle(
 	ctx context.Context,
 	templateController *Controller,
 	templateData map[string]any,
 	provider string,
+	providerBundleDir string,
 	devicePath string,
 	globalOptions *options.GlobalOptions,
 ) error {
@@ -123,12 +137,25 @@ func PrepareBashibleBundle(
 		})
 	}
 
-	for _, steps := range []string{"all", "cluster-bootstrap"} {
-		saveInfo = append(saveInfo, saveFromTo{
-			from: filepath.Join(globalOptions.CandiDir, "cloud-providers", provider, "bashible", "common-steps", steps),
-			to:   stepsDir,
-			data: templateData,
-		})
+	providerBashibleDir := resolveProviderBashibleDir(globalOptions.CandiDir, provider, providerBundleDir)
+	if providerBundleDir != "" {
+		nodeGroup, ok := templateData["nodeGroup"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("read node group from the bundle config: unexpected type %T", templateData["nodeGroup"])
+		}
+
+		// Use the same template input as dhctl/pkg/template/bootstrap.go.
+		nodeGroup["cloudProviderBootstrapNetworksPath"] = filepath.Join(providerBashibleDir, "bootstrap-networks.sh.tpl")
+	}
+
+	if providerBashibleDir != "" {
+		for _, steps := range []string{"all", "cluster-bootstrap"} {
+			saveInfo = append(saveInfo, saveFromTo{
+				from: filepath.Join(providerBashibleDir, "common-steps", steps),
+				to:   stepsDir,
+				data: templateData,
+			})
+		}
 	}
 
 	for _, info := range saveInfo {

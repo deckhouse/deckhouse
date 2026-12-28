@@ -269,7 +269,7 @@ func TestBuildMCMMachineDeployment_Golden(t *testing.T) {
 		name             string
 		prefix           string
 		machineClassKind string
-		awsSpot          bool
+		creationTimeout  string
 		ng               *deckhousev1.NodeGroup
 		nodeCapacity     *capacity.InstanceType
 	}{
@@ -320,7 +320,7 @@ func TestBuildMCMMachineDeployment_Golden(t *testing.T) {
 			name:             "mcm-aws-spot",
 			prefix:           goldenPrefix,
 			machineClassKind: "AWSMachineClass",
-			awsSpot:          true,
+			creationTimeout:  "5m",
 			ng: goldenNodeGroup("spot", deckhousev1.CloudInstancesSpec{
 				MinPerZone:            2,
 				MaxPerZone:            6,
@@ -362,8 +362,8 @@ func TestBuildMCMMachineDeployment_Golden(t *testing.T) {
 					region:           "ru-central1",
 					checksum:         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 					// mcmDesiredReplicas for a MachineDeployment that does not exist yet.
-					replicas: int64(minReplicas),
-					awsSpot:  tc.awsSpot,
+					replicas:        int64(minReplicas),
+					creationTimeout: tc.creationTimeout,
 				}))
 			}
 			assertMachineDeploymentsMatchGolden(t, tc.name, mds)

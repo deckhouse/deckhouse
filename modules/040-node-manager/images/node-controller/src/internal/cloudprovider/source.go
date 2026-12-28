@@ -20,7 +20,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -65,6 +67,7 @@ type Provider struct {
 	Cluster      machinetemplate.ClusterFacts
 	Prefix       string
 	LegacyValues map[string]any
+	Snapshot     *ValidatedSnapshot
 }
 
 func (p Provider) RenderData() RenderData {
@@ -73,6 +76,31 @@ func (p Provider) RenderData() RenderData {
 		Cluster:  p.Cluster,
 		Prefix:   p.Prefix,
 	}
+}
+
+func (p Provider) ResolveMCMInstanceClass(spec map[string]any) map[string]any {
+	if p.Snapshot == nil || p.Registration.Type != "vsphere" || spec == nil {
+		return spec
+	}
+
+	if _, found := spec["mainNetwork"]; found {
+		return spec
+	}
+
+	instances, ok := p.Registration.CloudVariables["instances"].(map[string]any)
+	if !ok {
+		return spec
+	}
+
+	mainNetwork, ok := instances["mainNetwork"].(string)
+	if !ok || mainNetwork == "" {
+		return spec
+	}
+
+	resolved := maps.Clone(spec)
+	resolved["mainNetwork"] = mainNetwork
+
+	return resolved
 }
 
 type CAPIMachineInputs struct {
@@ -99,6 +127,7 @@ func (s Source) Load(ctx context.Context, registration Registration) (Provider, 
 	if err != nil {
 		return Provider{}, err
 	}
+
 	return s.LoadWithClusterConfiguration(ctx, registration, configuration)
 }
 
@@ -112,6 +141,7 @@ func (s Source) LoadWithClusterConfiguration(
 	if err := registration.ValidateCore(); err != nil {
 		return Provider{}, err
 	}
+
 	if configuration.PodSubnetCIDR == "" {
 		return Provider{}, errors.New("cluster configuration has no podSubnetCIDR")
 	}
@@ -120,6 +150,7 @@ func (s Source) LoadWithClusterConfiguration(
 	if err != nil {
 		return Provider{}, err
 	}
+
 	prefix, err := clusterprefix.ResolveWithClusterConfiguration(ctx, s.Reader, configuration)
 	if err != nil {
 		return Provider{}, fmt.Errorf("resolve cluster prefix: %w", err)
@@ -135,6 +166,7 @@ func (s Source) LoadWithClusterConfiguration(
 		},
 		Prefix:       prefix,
 		LegacyValues: registration.Data,
+		Snapshot:     registration.Snapshot,
 	}, nil
 }
 
@@ -143,7 +175,8 @@ func (s Source) LoadCAPIMachineInputs(ctx context.Context, provider Provider) (C
 	if err := registration.ValidateCAPI(); err != nil {
 		return CAPIMachineInputs{}, err
 	}
-	data, err := s.readTemplateSecret(ctx, registration.Type, engineCAPI)
+
+	data, err := s.readProviderTemplateSecret(ctx, provider, engineCAPI)
 	if err != nil {
 		return CAPIMachineInputs{}, err
 	}
@@ -155,14 +188,25 @@ func (s Source) LoadCAPIMachineInputs(ctx context.Context, provider Provider) (C
 	if raw, ok := data[CAPIMachineTemplateKey]; ok {
 		contract, err := machinetemplate.ParseContract(raw)
 		if err != nil {
-			return CAPIMachineInputs{}, fmt.Errorf("cloud provider %s %s: %w", registration.Type, CAPIMachineTemplateKey, err)
+			reason := v1alpha1.ReasonInvalidTemplate
+			if errors.Is(err, machinetemplate.ErrUnsupportedContractVersion) {
+				reason = v1alpha1.ReasonUnsupportedContractVersion
+			}
+
+			return CAPIMachineInputs{}, WithReason(reason,
+				fmt.Errorf("cloud provider %s %s: %w", registration.Type, CAPIMachineTemplateKey, err))
 		}
+
 		inputs.Template = &MachineTemplate{Contract: contract}
+
 		return inputs, nil
 	}
+
 	if len(inputs.LegacyMachineTemplate) == 0 || len(inputs.LegacyChecksum) == 0 {
-		return CAPIMachineInputs{}, fmt.Errorf("cloud provider %s publishes neither %s nor the complete legacy CAPI template", registration.Type, CAPIMachineTemplateKey)
+		return CAPIMachineInputs{}, WithReason(v1alpha1.ReasonInvalidTemplate,
+			fmt.Errorf("cloud provider %s publishes neither %s nor the complete legacy CAPI template", registration.Type, CAPIMachineTemplateKey))
 	}
+
 	return inputs, nil
 }
 
@@ -171,14 +215,18 @@ func (s Source) LoadCAPIClusterInputs(ctx context.Context, provider Provider) (C
 	if err := registration.ValidateCAPI(); err != nil {
 		return CAPIClusterInputs{}, err
 	}
-	data, err := s.readTemplateSecret(ctx, registration.Type, engineCAPI)
+
+	data, err := s.readProviderTemplateSecret(ctx, provider, engineCAPI)
 	if err != nil {
 		return CAPIClusterInputs{}, err
 	}
+
 	raw, ok := data[CAPIClusterTemplateKey]
 	if !ok {
-		return CAPIClusterInputs{}, fmt.Errorf("cloud provider %s publishes no %s", registration.Type, CAPIClusterTemplateKey)
+		return CAPIClusterInputs{}, WithReason(v1alpha1.ReasonInvalidTemplate,
+			fmt.Errorf("cloud provider %s publishes no %s", registration.Type, CAPIClusterTemplateKey))
 	}
+
 	clusterTemplate, err := newClusterTemplate(raw, registration)
 	if err != nil {
 		return CAPIClusterInputs{}, fmt.Errorf("cloud provider %s: %w", registration.Type, err)
@@ -191,6 +239,7 @@ func (s Source) LoadCAPIClusterInputs(ctx context.Context, provider Provider) (C
 			return CAPIClusterInputs{}, fmt.Errorf("cloud provider %s: %w", registration.Type, err)
 		}
 	}
+
 	return inputs, nil
 }
 
@@ -198,18 +247,22 @@ func (s Source) LoadMCMInputs(ctx context.Context, provider Provider) (MCMInputs
 	if err := provider.Registration.ValidateMCM(); err != nil {
 		return MCMInputs{}, err
 	}
-	data, err := s.readTemplateSecret(ctx, provider.Registration.Type, engineMCM)
+
+	data, err := s.readProviderTemplateSecret(ctx, provider, engineMCM)
 	if err != nil {
 		return MCMInputs{}, err
 	}
+
 	inputs := MCMInputs{
 		MachineClass: data[machineClassTemplateKey],
 		Checksum:     data[machineClassChecksumKey],
 		Config:       data[machineClassConfigKey],
 	}
 	if len(inputs.MachineClass) == 0 || len(inputs.Checksum) == 0 || len(inputs.Config) == 0 {
-		return MCMInputs{}, fmt.Errorf("cloud provider %s publishes an incomplete MCM template set", provider.Registration.Type)
+		return MCMInputs{}, WithReason(v1alpha1.ReasonInvalidTemplate,
+			fmt.Errorf("cloud provider %s publishes an incomplete MCM template set", provider.Registration.Type))
 	}
+
 	return inputs, nil
 }
 
@@ -220,20 +273,32 @@ func (s Source) readClusterUUID(ctx context.Context) (string, error) {
 	}, configMap); err != nil {
 		return "", fmt.Errorf("get cluster-uuid ConfigMap: %w", err)
 	}
+
 	clusterUUID := configMap.Data[clusterUUIDConfigMapKey]
 	if clusterUUID == "" {
 		return "", errors.New("cluster-uuid ConfigMap has no cluster-uuid")
 	}
+
 	return clusterUUID, nil
+}
+
+func (s Source) readProviderTemplateSecret(ctx context.Context, provider Provider, engine string) (map[string][]byte, error) {
+	if provider.Snapshot != nil {
+		return provider.Snapshot.TemplateData(engine)
+	}
+
+	return s.readTemplateSecret(ctx, provider.Registration.Type, engine)
 }
 
 func (s Source) readTemplateSecret(ctx context.Context, cloudType, engine string) (map[string][]byte, error) {
 	name := fmt.Sprintf("d8-cloud-provider-%s-%s", cloudType, engine)
+
 	secret := &corev1.Secret{}
 	if err := s.Reader.Get(ctx, types.NamespacedName{
 		Name: name, Namespace: ProviderTemplateSecretNamespace,
 	}, secret); err != nil {
 		return nil, fmt.Errorf("get provider template Secret %s: %w", name, err)
 	}
+
 	return secret.Data, nil
 }

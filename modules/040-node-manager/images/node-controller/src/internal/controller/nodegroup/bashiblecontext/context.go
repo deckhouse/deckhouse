@@ -83,7 +83,7 @@ func (s *Service) Build(ctx context.Context, globals Globals, nodeGroups []map[s
 	if len(pAll) > 0 {
 		trees := make([]map[string]interface{}, 0, len(pAll))
 		for _, p := range pAll {
-			trees = append(trees, p.Data)
+			trees = append(trees, p.BashibleData())
 		}
 		input["cloudProviders"] = trees
 	}
@@ -92,7 +92,7 @@ func (s *Service) Build(ctx context.Context, globals Globals, nodeGroups []map[s
 	// Remove together with the field in its inputData.
 	pDefault := pCatalog.Default()
 	if !pDefault.IsStatic() {
-		input["cloudProvider"] = pDefault.Data
+		input["cloudProvider"] = pDefault.BashibleData()
 	}
 
 	if globals.Proxy != nil {

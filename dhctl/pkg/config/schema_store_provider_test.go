@@ -47,6 +47,86 @@ apiVersions:
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "openapi", "cluster_configuration.yaml"), []byte(schema), 0o644))
 }
 
+func writeRequiredProviderSchema(t *testing.T, dir, requiredField string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "openapi"), 0o755))
+
+	schema := fmt.Sprintf(`kind: PinnedClusterConfiguration
+apiVersions:
+- apiVersion: deckhouse.io/v1
+  openAPISpec:
+    type: object
+    additionalProperties: false
+    required: [apiVersion, kind, %s]
+    properties:
+      apiVersion: {type: string}
+      kind: {type: string}
+      %s: {type: string}
+`, requiredField, requiredField)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "openapi", "cluster_configuration.yaml"), []byte(schema), 0o600))
+}
+
+func TestProviderBundleSchemasAreIsolatedByDirectory(t *testing.T) {
+	store := newSchemaStore(nil, nil)
+	firstDir := t.TempDir()
+	secondDir := t.TempDir()
+	writeRequiredProviderSchema(t, firstDir, "first")
+	writeRequiredProviderSchema(t, secondDir, "second")
+
+	require.NoError(t, store.upload([]byte(`kind: PinnedClusterConfiguration
+apiVersions:
+- apiVersion: deckhouse.io/v1
+  openAPISpec:
+    type: object
+    additionalProperties: false
+    required: [apiVersion, kind, global]
+    properties:
+      apiVersion: {type: string}
+      kind: {type: string}
+      global: {type: string}
+`)))
+
+	loads := []struct {
+		dir    string
+		digest string
+	}{
+		{dir: firstDir, digest: "sha256:first"},
+		{dir: secondDir, digest: "sha256:second"},
+	}
+
+	var wg sync.WaitGroup
+
+	errs := make(chan error, len(loads))
+	for _, load := range loads {
+		wg.Go(func() {
+			errs <- store.LoadProviderBundleDir("pinned", load.digest, load.dir)
+		})
+	}
+
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		dir   string
+		field string
+	}{
+		{name: "first pinned bundle", dir: firstDir, field: "first"},
+		{name: "second pinned bundle", dir: secondDir, field: "second"},
+		{name: "global schema remains unchanged", field: "global"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := []byte("apiVersion: deckhouse.io/v1\nkind: PinnedClusterConfiguration\n" + tc.field + ": configured\n")
+			_, err := store.Validate(t.Context(), &doc, ValidateOptionProviderBundleDir(tc.dir))
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestLoadProviderDirAddsAndReplacesSchemas(t *testing.T) {
 	store := newSchemaStore(nil, nil)
 
@@ -147,16 +227,23 @@ func TestValidateLoadedExternalProviderModuleConfigSkipsTypoWarning(t *testing.T
 		},
 	}
 
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			store := newSchemaStore(&options.GlobalOptions{
-				ModulesDir:        modulesDir,
-				GlobalHooksModule: t.TempDir(),
-			}, nil)
-			require.NoError(t, store.LoadProviderDir(tc.loadedProvider, "sha256:v1", providerDir))
+	for _, loader := range []struct {
+		name string
+		load func(*SchemaStore, string, string, string) error
+	}{
+		{"legacy", (*SchemaStore).LoadProviderDir},
+		{"bundle directory", (*SchemaStore).LoadProviderBundleDir},
+	} {
+		for name, tc := range tests {
+			t.Run(loader.name+"/"+name, func(t *testing.T) {
+				store := newSchemaStore(&options.GlobalOptions{
+					ModulesDir:        modulesDir,
+					GlobalHooksModule: t.TempDir(),
+				}, nil)
+				require.NoError(t, loader.load(store, tc.loadedProvider, "sha256:v1", providerDir))
 
-			buf := captureSlog(t)
-			doc := []byte(fmt.Sprintf(`apiVersion: deckhouse.io/v1alpha1
+				buf := captureSlog(t)
+				doc := []byte(fmt.Sprintf(`apiVersion: deckhouse.io/v1alpha1
 kind: ModuleConfig
 metadata:
   name: %s
@@ -164,17 +251,18 @@ spec:
   enabled: true
 `, tc.moduleName))
 
-			_, err := store.Validate(t.Context(), &doc)
-			require.ErrorIs(t, err, ErrSchemaNotFound)
+				_, err := store.Validate(t.Context(), &doc)
+				require.ErrorIs(t, err, ErrSchemaNotFound)
 
-			out := buf.String()
-			if !tc.wantWarning {
-				require.NotContains(t, out, "does not match any module in this installer image")
-				return
-			}
+				out := buf.String()
+				if !tc.wantWarning {
+					require.NotContains(t, out, "does not match any module in this installer image")
+					return
+				}
 
-			require.Contains(t, out, fmt.Sprintf("ModuleConfig %q does not match any module in this installer image", tc.moduleName))
-			require.Contains(t, out, fmt.Sprintf("Did you mean %q?", tc.wantSuggestion))
-		})
+				require.Contains(t, out, fmt.Sprintf("ModuleConfig %q does not match any module in this installer image", tc.moduleName))
+				require.Contains(t, out, fmt.Sprintf("Did you mean %q?", tc.wantSuggestion))
+			})
+		}
 	}
 }

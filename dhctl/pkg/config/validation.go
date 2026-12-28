@@ -20,8 +20,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/go-openapi/spec"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -29,6 +31,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/operations/phases"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/input"
 )
@@ -58,6 +61,88 @@ type ClusterConfig struct {
 	Cloud       struct {
 		Provider string `json:"provider"`
 	} `yaml:"cloud"`
+}
+
+func ValidateProviderDescriptor(providerName, bundleDir string) error {
+	if providerName == "" {
+		return nil
+	}
+
+	_, found, err := findProviderDescriptor(providerName, bundleDir)
+	if err != nil {
+		return err
+	}
+
+	if found {
+		return nil
+	}
+
+	if _, knownLegacyProvider := legacyProviderKind(providerName); knownLegacyProvider {
+		return nil
+	}
+
+	return fmt.Errorf("provider.yaml for cloud provider %q is required", providerName)
+}
+
+func findProviderDescriptor(providerName, bundleDir string) (*v1alpha1.InfraProvider, bool, error) {
+	if providerName == "" || bundleDir == "" {
+		return nil, false, nil
+	}
+
+	provider, found, err := providerdir.LoadProviderYAML(bundleDir)
+	if err != nil {
+		return nil, false, fmt.Errorf("load provider.yaml for %s: %w", providerName, err)
+	}
+
+	if !found {
+		return nil, false, nil
+	}
+
+	if !strings.EqualFold(provider.Name, providerName) {
+		return nil, false, fmt.Errorf("provider.yaml name %q does not match cloud provider %q", provider.Name, providerName)
+	}
+
+	return provider, true, nil
+}
+
+func resolveProviderKind(providerName, bundleDir string) (string, bool, error) {
+	provider, found, err := findProviderDescriptor(providerName, bundleDir)
+	if err != nil {
+		return "", false, err
+	}
+
+	if !found {
+		kind, knownLegacyProvider := legacyProviderKind(providerName)
+		return kind, knownLegacyProvider, nil
+	}
+
+	if provider.Spec.Configuration == nil || provider.Spec.Configuration.ClusterConfiguration == nil {
+		return "", true, nil
+	}
+
+	return provider.Spec.Configuration.ClusterConfiguration.Kind, true, nil
+}
+
+func legacyProviderKind(providerName string) (string, bool) {
+	if kind, found := cloudProviderToProviderKind[providerName]; found {
+		return kind, true
+	}
+
+	for legacyName, kind := range cloudProviderToProviderKind {
+		if strings.EqualFold(legacyName, providerName) {
+			return kind, true
+		}
+	}
+
+	return "", false
+}
+
+func resolveProviderKindForStore(providerName, bundleDir string, schemaStore *SchemaStore) (string, bool, error) {
+	if bundleDir == "" && schemaStore != nil {
+		bundleDir = filepath.Join(schemaStore.candiDir, "cloud-providers", strings.ToLower(providerName))
+	}
+
+	return resolveProviderKind(providerName, bundleDir)
 }
 
 // ValidateResources parses and validates cluster ResourcesConfiguration/InitResourcesConfiguration.
@@ -277,21 +362,6 @@ func ValidateClusterConfiguration(
 	return clusterConfig, nil
 }
 
-// ValidateProviderSpecificClusterConfiguration parses and validates cluster ProviderSpecificClusterConfiguration.
-// It requires one doc with kind in
-// [
-// "OpenStackClusterConfiguration",
-// "AWSClusterConfiguration",
-// "GCPClusterConfiguration",
-// "YandexClusterConfiguration",
-// "VsphereClusterConfiguration",
-// "AzureClusterConfiguration",
-// "VCDClusterConfiguration",
-// "ZvirtClusterConfiguration",
-// "HuaweiCloudClusterConfiguration",
-// "DynamixClusterConfiguration",
-// "DVPClusterConfiguration",
-// ]
 func ValidateProviderSpecificClusterConfiguration(
 	ctx context.Context,
 	providerSpecificClusterConfiguration string,
@@ -312,8 +382,17 @@ func ValidateProviderSpecificClusterConfiguration(
 	errs := &ValidationError{}
 	var clusterConfigDocsCount int
 
-	providerKind, ok := cloudProviderToProviderKind[clusterConfig.Cloud.Provider]
-	if !ok {
+	bundleDir := options.providerBundleDir
+	if bundleDir == "" {
+		bundleDir = filepath.Join(schemaStore.candiDir, "cloud-providers", strings.ToLower(clusterConfig.Cloud.Provider))
+	}
+
+	providerKind, knownProvider, err := resolveProviderKind(clusterConfig.Cloud.Provider, bundleDir)
+	if err != nil {
+		errs.Append(ErrKindValidationFailed, Error{Messages: []string{err.Error()}})
+	}
+
+	if !knownProvider && err == nil {
 		errs.Append(ErrKindValidationFailed, Error{
 			Messages: []string{fmt.Sprintf(
 				"unknown cloud provider '%s', check if 'ClusterConfiguration' is valid",
@@ -496,7 +575,8 @@ func ValidateClusterSettingsChanges(
 		if rawDoc == "" {
 			continue
 		}
-		err := setConfigs(schemaStore, oldDocs, rawDoc)
+
+		err := setConfigs(schemaStore, oldDocs, rawDoc, options.providerBundleDir)
 		if err != nil {
 			return err
 		}
@@ -506,7 +586,8 @@ func ValidateClusterSettingsChanges(
 		if rawDoc == "" {
 			continue
 		}
-		err := setConfigs(schemaStore, newDocs, rawDoc)
+
+		err := setConfigs(schemaStore, newDocs, rawDoc, options.providerBundleDir)
 		if err != nil {
 			return err
 		}
@@ -523,7 +604,7 @@ func ValidateClusterSettingsChanges(
 		docSchema := schemaStore.getV1alpha1CompatibilitySchema(&SchemaIndex{
 			Kind:    index.Kind,
 			Version: index.Version,
-		})
+		}, options.providerBundleDir)
 		if docSchema == nil {
 			errs.Append(ErrKindChangesValidationFailed, Error{
 				Messages: []string{"unknown yaml configuration index"},
@@ -547,6 +628,7 @@ func setConfigs(
 	schemaStore *SchemaStore,
 	configs map[namedIndex]string,
 	doc string,
+	providerBundleDir string,
 ) error {
 	doc = strings.TrimSpace(doc)
 	if doc == "" {
@@ -571,7 +653,7 @@ func setConfigs(
 	docSchema := schemaStore.getV1alpha1CompatibilitySchema(&SchemaIndex{
 		Kind:    index.Kind,
 		Version: index.Version,
-	})
+	}, providerBundleDir)
 	if docSchema == nil {
 		// No need to compare Resources that are not stored in the cache.
 		return nil

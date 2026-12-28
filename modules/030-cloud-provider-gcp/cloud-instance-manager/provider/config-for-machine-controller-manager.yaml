@@ -1,0 +1,1 @@
+serviceAccountJSON: {{ .provider.serviceAccountJSON | b64enc }}

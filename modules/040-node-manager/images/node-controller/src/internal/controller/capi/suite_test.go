@@ -18,10 +18,12 @@ package capi
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	providercrd "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/crd"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -35,6 +37,7 @@ import (
 	capiv1beta2 "github.com/deckhouse/node-controller/api/cluster.x-k8s.io/v1beta2"
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	mcmv1alpha1 "github.com/deckhouse/node-controller/api/machine.sapcloud.io/v1alpha1"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	providermock "github.com/deckhouse/node-controller/internal/cloudprovider/mock"
 	"github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/bashiblecontext"
@@ -107,9 +110,12 @@ var _ = BeforeSuite(func() {
 	Expect(deckhousev1.AddToScheme(scheme)).To(Succeed())
 	Expect(capiv1beta2.AddToScheme(scheme)).To(Succeed())
 	Expect(mcmv1alpha1.AddToScheme(scheme)).To(Succeed())
+	cloudprovider.AddInfraProviderToScheme(scheme)
 
 	By("bootstrapping the envtest environment with the NodeGroup and provider CRDs")
+
 	var err error
+
 	crdPaths := append(
 		testenv.CRDPaths(testenv.WithNodeGroupCRDFile(), testenv.WithMachineSetCRDFile(),
 			testenv.WithNodeManager(testenv.NodeBootstrapConfigTemplateCRDFile)),
@@ -117,6 +123,9 @@ var _ = BeforeSuite(func() {
 		filepath.Join(testdataDir(), "deckhousemachinetemplate-crd.yaml"),
 		filepath.Join(testdataDir(), "deckhousecluster-crd.yaml"),
 	)
+	infraProviderCRD := filepath.Join(GinkgoT().TempDir(), "infraprovider.yaml")
+	Expect(os.WriteFile(infraProviderCRD, providercrd.YAML(), 0o600)).To(Succeed())
+	crdPaths = append(crdPaths, infraProviderCRD)
 	testEnv, cfg, k8sClient, err = testenv.Start(
 		scheme,
 		crdPaths...,

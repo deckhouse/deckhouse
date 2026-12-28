@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,7 +26,9 @@ import (
 
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
 	libdhctlyaml "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/yaml"
+	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
@@ -52,9 +55,10 @@ type bundleRegistryGetter func(ctx context.Context) (*image.RegistryConfig, bund
 type bundleRegistrySource int
 
 const (
-	// bundleRegistryFromConfig is the registry of the configuration documents dhctl was given, or the
-	// public registry they default to.
+	// bundleRegistryFromConfig is the registry explicitly supplied in the configuration documents.
 	bundleRegistryFromConfig bundleRegistrySource = iota
+	bundleRegistryFromDefault
+	bundleRegistryFromClusterFallback
 	// bundleRegistryFromCluster is the registry the target cluster names: the upstream of its registry
 	// module, or deckhouse-registry.
 	bundleRegistryFromCluster
@@ -64,6 +68,13 @@ const (
 	bundleRegistryFromClusterStore
 	// bundleRegistryFromModuleSource is the registry of the ModuleSource the provider module comes from.
 	bundleRegistryFromModuleSource
+)
+
+var (
+	errInstallerProviderBundleNotPinned  = errors.New("installer has no pinned provider bundle")
+	errProviderBundleRegistryUnavailable = errors.New("provider bundle registry unavailable")
+	errProviderModuleAPILookup           = errors.New("provider module API lookup failed")
+	ErrLocalProviderBundleAvailable      = errors.New("local candi is available for an offline destroy retry")
 )
 
 var (
@@ -81,6 +92,10 @@ var (
 
 		digest, err := digests.GetImage(digests.ProviderImagesSection(provider), digests.TerraformManagerImage)
 		if err != nil {
+			if errors.Is(err, digests.ErrImageNotFound) {
+				err = errors.Join(err, errInstallerProviderBundleNotPinned)
+			}
+
 			err = fmt.Errorf("get terraform-manager image digest for provider %s: %w", provider, err)
 			// Neither the module nor its bundle ships with this installer, so the module chain is the
 			// only way to the bundle, and only an enabled ModuleConfig sends dhctl down it.
@@ -102,8 +117,8 @@ func externalProviderHint(provider, moduleName string) string {
 		"add ModuleConfig %q with spec.enabled: true.", provider, moduleName)
 }
 
-// IsInternalCloudProviderBundle reports whether the provider needs no external bundle download. This is
-// true when its schemas ship in the image's candi and for an empty provider (a static cluster).
+// IsInternalCloudProviderBundle reports whether the provider schemas ship in the image's candi.
+// It is also true for an empty provider (a static cluster).
 func IsInternalCloudProviderBundle(provider string, globalOptions *options.GlobalOptions) bool {
 	// Is static cluster
 	if provider == "" {
@@ -121,10 +136,10 @@ func IsInternalCloudProviderBundle(provider string, globalOptions *options.Globa
 	return err == nil
 }
 
-// ensureProviderBundleFromConfig downloads the external provider bundle named by the
-// ClusterConfiguration in docs and loads its schemas. No-op for static clusters and providers
-// whose schemas are bundled in candi. Docs also supply registry access (default public registry otherwise).
-func ensureProviderBundleFromConfig(ctx context.Context, docs []string, globalOptions *options.GlobalOptions) (string, error) {
+// ensureProviderBundleFromConfig downloads the pinned provider bundle named by the
+// ClusterConfiguration in docs and loads its schemas. No-op for static and unpinned providers.
+// Docs also supply registry access (default public registry otherwise).
+func ensureProviderBundleFromConfig(ctx context.Context, docs []string, globalOptions *options.GlobalOptions, opts ...ValidateOption) (string, error) {
 	globalOptions = withDownloadDir(globalOptions)
 
 	provider, err := cloudProviderNameFromDocs(docs)
@@ -139,24 +154,19 @@ func ensureProviderBundleFromConfig(ctx context.Context, docs []string, globalOp
 		return "", nil
 	}
 
-	// Read before the early return below: an explicitly pinned provider module must reach the
-	// resolver even when this image carries the provider's candi schemas. Otherwise dhctl would
-	// install the pinned build while validating against another build's schemas.
-	md, err := ParseModuleDocs(docs)
-	if err != nil {
+	if _, err = ParseModuleDocs(docs); err != nil {
 		return "", err
 	}
 
-	if IsInternalCloudProviderBundle(provider, globalOptions) && !md.providerModulePinned(CloudProviderModuleName(provider)) {
+	dir, _, err := updateProviderBundle(ctx, provider, configModuleDocs(docs), docsBundleRegistry(provider, docs), globalOptions, applyOptions(opts...).allowOfflineBundle)
+	if err != nil && IsInternalCloudProviderBundle(provider, globalOptions) && errors.Is(err, errInstallerProviderBundleNotPinned) {
 		return "", nil
 	}
 
-	// Update external provider
-	dir, _, err := updateProviderBundle(ctx, provider, configModuleDocs(docs), docsBundleRegistry(provider, docs), globalOptions)
 	return dir, err
 }
 
-// EnsureProviderBundleFromCluster downloads and unpacks the external provider's OCI bundle using the
+// EnsureProviderBundleFromCluster downloads and unpacks the pinned provider's OCI bundle using the
 // registry read from the target cluster and returns its directory and digest. Commander operations
 // receive no registry_config, so the cluster is the only source of truth for the bundle registry.
 func EnsureProviderBundleFromCluster(ctx context.Context, kubeClient KubeClientGetter, clusterConfigData string, globalOptions *options.GlobalOptions) (string, string, error) {
@@ -172,13 +182,20 @@ func EnsureProviderBundleFromCluster(ctx context.Context, kubeClient KubeClientG
 		return "", "", nil
 	}
 
-	// Is internal provider
-	if IsInternalCloudProviderBundle(provider, globalOptions) {
-		return "", "", nil
+	lookup := clusterModuleDocs(kubeClient, provider, globalOptions.KubeInCluster)
+
+	dir, digest, err := updateProviderBundle(ctx, provider, lookup, clusterBundleRegistry(kubeClient), globalOptions, false)
+	if err != nil && IsInternalCloudProviderBundle(provider, globalOptions) {
+		if errors.Is(err, errInstallerProviderBundleNotPinned) {
+			return "", "", nil
+		}
+
+		if ctx.Err() == nil && errors.Is(err, errProviderModuleAPILookup) {
+			return "", "", fmt.Errorf("%w: %w", err, ErrLocalProviderBundleAvailable)
+		}
 	}
 
-	lookup := clusterModuleDocs(kubeClient, provider, globalOptions.KubeInCluster)
-	return updateProviderBundle(ctx, provider, lookup, clusterBundleRegistry(kubeClient), globalOptions)
+	return dir, digest, err
 }
 
 // UseUnpackedProviderBundle makes the bundle of the given digest usable in this process without
@@ -206,23 +223,73 @@ func UseUnpackedProviderBundle(ctx context.Context, clusterConfigData, digest st
 // in this process. False means that MetaConfig cannot be used as is: it names an external
 // provider but was saved by a dhctl that recorded no bundle.
 func RestoreProviderBundle(ctx context.Context, m *MetaConfig, globalOptions *options.GlobalOptions) (bool, error) {
+	if err := loadInfraProviderDescriptor(m, globalOptions); err != nil {
+		return false, err
+	}
 	if m.ProviderBundleDir != "" {
 		if err := loadBundleSchemas(m.ProviderName, providerdir.DigestFromDir(m.ProviderBundleDir), m.ProviderBundleDir, globalOptions); err != nil {
 			return false, fmt.Errorf("restore provider bundle from the state cache: %w", err)
 		}
+
+		if err := ValidateProviderDescriptor(m.ProviderName, m.ProviderBundleDir); err != nil {
+			return false, err
+		}
 		return true, nil
 	}
 
-	return IsInternalCloudProviderBundle(m.ProviderName, globalOptions), nil
+	internalProvider := IsInternalCloudProviderBundle(m.ProviderName, globalOptions)
+	if internalProvider {
+		if err := ValidateProviderDescriptor(m.ProviderName, providerDescriptorDir(m, globalOptions)); err != nil {
+			return false, err
+		}
+	}
+
+	return internalProvider, nil
+}
+
+func loadInfraProviderDescriptor(m *MetaConfig, globalOptions *options.GlobalOptions) error {
+	if m == nil || m.ProviderName == "" {
+		return nil
+	}
+
+	dir := providerDescriptorDir(m, globalOptions)
+
+	provider, found, err := providerdir.LoadProviderYAML(dir)
+	if err != nil {
+		return fmt.Errorf("load provider.yaml for %s: %w", m.ProviderName, err)
+	}
+
+	if found {
+		m.InfraProvider = provider
+	}
+
+	return nil
+}
+
+func providerDescriptorDir(m *MetaConfig, globalOptions *options.GlobalOptions) string {
+	if m.ProviderBundleDir != "" {
+		return m.ProviderBundleDir
+	}
+
+	candiDir := options.DefaultCandiDir
+	if globalOptions != nil && globalOptions.CandiDir != "" {
+		candiDir = globalOptions.CandiDir
+	}
+
+	return filepath.Join(candiDir, "cloud-providers", strings.ToLower(m.ProviderName))
 }
 
 // docsBundleRegistry derives the registry from the configuration documents.
 func docsBundleRegistry(provider string, docs []string) bundleRegistryGetter {
 	return func(context.Context) (*image.RegistryConfig, bundleRegistrySource, error) {
-		conf, err := buildRegistryConfig(docs)
+		conf, defaultRegistry, err := buildRegistryConfig(docs)
 		if err != nil {
 			return nil, bundleRegistryFromConfig, fmt.Errorf("registry data to fetch provider bundle for %q: %w", provider, err)
 		}
+		if defaultRegistry {
+			return conf, bundleRegistryFromDefault, nil
+		}
+
 		return conf, bundleRegistryFromConfig, nil
 	}
 }
@@ -261,21 +328,29 @@ func updateProviderBundle(
 	lookup providerModuleLookup,
 	registry bundleRegistryGetter,
 	globalOptions *options.GlobalOptions,
+	allowOffline bool,
 ) (string, string, error) {
 	ref, err := resolveProviderBundleRef(ctx, provider, lookup, globalOptions)
 	if err != nil {
 		return "", "", err
 	}
 
-	dir, err := unpackProviderBundle(ctx, provider, ref, registry, globalOptions)
+	allowOffline = allowOffline && ref.Image == "" && ref.Registry == nil && IsInternalCloudProviderBundle(provider, globalOptions)
+
+	dir, err := unpackProviderBundle(ctx, provider, ref, registry, globalOptions, allowOffline)
 	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, errProviderBundleRegistryUnavailable) {
+			dhlog.FromContext(ctx).WarnContext(ctx, fmt.Sprintf("Could not fetch the provider bundle for %q; using local candi", provider))
+			return "", "", nil
+		}
+
 		return "", "", err
 	}
 
 	return dir, ref.Digest, nil
 }
 
-func unpackProviderBundle(ctx context.Context, provider string, ref providerBundleRef, registry bundleRegistryGetter, globalOptions *options.GlobalOptions) (string, error) {
+func unpackProviderBundle(ctx context.Context, provider string, ref providerBundleRef, registry bundleRegistryGetter, globalOptions *options.GlobalOptions, allowOffline bool) (string, error) {
 	// Set by the registry getter and read by the download that follows it: EnsureUnpacked asks for the
 	// registry and then pulls, in that order and on this goroutine.
 	source := bundleRegistryFromConfig
@@ -292,6 +367,14 @@ func unpackProviderBundle(ctx context.Context, provider string, ref providerBund
 			}
 			conf, from, err := registry(ctx)
 			source = from
+			if allowOffline && source == bundleRegistryFromClusterFallback &&
+				(apierrors.IsNotFound(err) || (err == nil && (conf == nil || conf.GetRegistry() == ""))) {
+				if _, parseErr := name.NewDigest("example.com/repo@" + ref.Digest); parseErr != nil {
+					return nil, fmt.Errorf("invalid provider bundle digest %q: %w", ref.Digest, parseErr)
+				}
+				return nil, errors.Join(errProviderBundleRegistryUnavailable, err)
+			}
+
 			return conf, err
 		},
 	}, image.EnsureUnpackedOptions{
@@ -301,6 +384,10 @@ func unpackProviderBundle(ctx context.Context, provider string, ref providerBund
 		Download: func(ctx context.Context, imageRef, destDir string, registryConfig image.RegistryConfig, showProgress bool) error {
 			if err := downloadProviderBundle(ctx, imageRef, destDir, registryConfig, showProgress); err != nil {
 				// Runs before every preflight check, so this message is all the operator gets.
+				if allowOffline && source.allowsOfflineFallback() && isProviderRegistryUnavailable(err) {
+					err = errors.Join(errProviderBundleRegistryUnavailable, err)
+				}
+
 				return fmt.Errorf("%w%s", err, failedBundlePullHint(err, source, imageRef, ref.Digest,
 					providerdir.DigestDir(globalOptions.DownloadDir, provider, ref.Digest)))
 			}
@@ -323,6 +410,30 @@ func unpackProviderBundle(ctx context.Context, provider string, ref providerBund
 	}
 
 	return dir, nil
+}
+
+func (s bundleRegistrySource) allowsOfflineFallback() bool {
+	return s == bundleRegistryFromDefault || s == bundleRegistryFromClusterFallback || s == bundleRegistryFromClusterStore
+}
+
+func isProviderRegistryUnavailable(err error) bool {
+	var dnsErr *net.DNSError
+	var opErr *net.OpError
+	if errors.As(err, &dnsErr) || errors.As(err, &opErr) || isImageMissing(err) {
+		return true
+	}
+
+	var response *transport.Error
+	if !errors.As(err, &response) {
+		return false
+	}
+
+	switch response.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+		return true
+	default:
+		return response.StatusCode >= http.StatusInternalServerError
+	}
 }
 
 // failedBundlePullHint is what a failed bundle pull tells the operator to do, by where the registry
@@ -385,7 +496,7 @@ func failedBundlePullHint(err error, source bundleRegistrySource, imageRef, dige
 			"for example with `crane export <repository>@" + digest + " bundle.tar && mkdir -p " + staging +
 			" && tar -x -f bundle.tar -C " + staging + " && mv " + staging + " " + dir + "`."
 
-	case bundleRegistryFromCluster:
+	case bundleRegistryFromCluster, bundleRegistryFromClusterFallback:
 		return carries + "Make that reference reachable with the registry the cluster names " +
 			"(the upstream of its registry module, or deckhouse-registry), " +
 			"or unpack the bundle into " + dir + " yourself before dhctl starts."
@@ -425,7 +536,7 @@ func loadBundleSchemas(provider, digest, dir string, globalOptions *options.Glob
 		return err
 	}
 
-	if err := NewSchemaStore(globalOptions).LoadProviderDir(provider, digest, dir); err != nil {
+	if err := NewSchemaStore(globalOptions).LoadProviderBundleDir(provider, digest, dir); err != nil {
 		return fmt.Errorf("load schemas of provider bundle %s: %w", dir, err)
 	}
 	return nil
@@ -443,6 +554,11 @@ func checkBundleSchema(dir string) error {
 }
 
 func cloudProviderNameFromDocs(docs []string) (string, error) {
+	provider, err := originalCloudProviderNameFromDocs(docs)
+	return strings.ToLower(provider), err
+}
+
+func originalCloudProviderNameFromDocs(docs []string) (string, error) {
 	for _, doc := range docs {
 		if err := detectMergedDocuments(doc); err != nil {
 			return "", fmt.Errorf("config validation failed: %w\ndata:\n%s\n", err, numerateManifestLines([]byte(doc)))
@@ -458,7 +574,7 @@ func cloudProviderNameFromDocs(docs []string) (string, error) {
 			return "", err
 		}
 		if config.Kind == "ClusterConfiguration" {
-			return strings.ToLower(config.Cloud.Provider), nil
+			return config.Cloud.Provider, nil
 		}
 	}
 	return "", nil

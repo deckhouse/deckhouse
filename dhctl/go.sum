@@ -16,6 +16,8 @@ fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection v0.18.5 h
 fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection v0.18.5/go.mod h1:I/fIPWZIJ2/qlK1W6RXQx5YGwP/NblCopipMq6CcUd4=
 fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl v0.24.1 h1:ZuGHXfQvz1SKpB8aJbR1qMhMKCT5EUGellbEr1teT0k=
 fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl v0.24.1/go.mod h1:70hArso/1l6NwguvniebmxYwQOA0p1GM5zDHxSGIutg=
+fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider v0.4.0 h1:G2haGuRJxY44DCvI1OgmwzqMnlBWt8sivjKjPpJcugs=
+fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider v0.4.0/go.mod h1:26madc+3KtevtcY+g0vT6xQdD2KaDe4takCaAHRICNI=
 fox.flant.com/deckhouse/cluster-and-infrastructure/libs/oteljsonl v0.1.1 h1:RZBBSRFBcS/f2llkRdmEovV6JwPy9LzNfHsvpeVov2w=
 fox.flant.com/deckhouse/cluster-and-infrastructure/libs/oteljsonl v0.1.1/go.mod h1:LYyycp3AaQUX4blGo5kFdgGvuBrTu4bAYNaCR1i4sgY=
 fox.flant.com/deckhouse/delivery/delivery-kit-sdk.git v1.4.2 h1:lHrLpj8Sd+O5Q3uU9dfevjiW8I4LWg8ss3hLVtqV/jg=

@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	fakecorev1 "k8s.io/client-go/kubernetes/typed/core/v1/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -725,12 +726,12 @@ podSubnetNodeCIDRPrefix: "24"
 				t.Run(tc.message, func(t *testing.T) {
 					tst := createTestParseConfigFromCluster(t, testParams)
 					readErr := apierrors.NewGenericServerResponse(http.StatusInternalServerError, http.MethodGet,
-						apiv1.Resource("secrets"), clusterConfigSecretName, tc.message, 0, true)
+						apiv1.Resource("secrets"), ClusterConfigSecretName, tc.message, 0, true)
 					reads := 0
 
 					tst.kubeCl.CoreV1().(*fakecorev1.FakeCoreV1).PrependReactor("get", "secrets",
 						func(action k8stesting.Action) (bool, runtime.Object, error) {
-							if action.(k8stesting.GetAction).GetName() == clusterConfigSecretName {
+							if action.(k8stesting.GetAction).GetName() == ClusterConfigSecretName {
 								reads++
 								if reads == 1 {
 									return true, nil, readErr
@@ -1044,6 +1045,48 @@ provider:
 			require.Empty(t, metaConfig.ProviderClusterConfig, "PCC must remain unset in mc-flow")
 			require.Len(t, metaConfig.ModuleConfigs, 1)
 			require.Equal(t, "cloud-provider-yandex", metaConfig.ModuleConfigs[0].GetName())
+		})
+
+		t.Run("live-only InfraProvider survives the production parser", func(t *testing.T) {
+			tst := createTestParseConfigFromCluster(t, testParams)
+			testCreateCloudProviderModuleConfig(t, tst.kubeCl, "yandex")
+			provider := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "deckhouse.io/v1alpha1",
+				"kind":       "InfraProvider",
+				"metadata":   map[string]any{"name": "yandex"},
+				"spec": map[string]any{
+					"configuration": map[string]any{"moduleConfig": map[string]any{"name": "cloud-provider-yandex"}},
+					"cluster":       map[string]any{"sshPublicKey": map[string]any{"field": "customSSHKey"}},
+					"machines": map[string]any{
+						"parametersRef": map[string]any{
+							"namespace": "d8-cloud-provider-yandex",
+							"name":      "d8-cloud-provider-yandex-parameters",
+						},
+						"instanceClass": map[string]any{"apiVersion": "deckhouse.io/v1", "kind": "YandexInstanceClass"},
+					},
+				},
+			}}
+			infraProviderGVR := schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1alpha1", Resource: "infraproviders"}
+			_, err := tst.kubeCl.Dynamic().Resource(infraProviderGVR).Create(t.Context(), provider, metav1.CreateOptions{})
+			require.NoError(t, err)
+			_, err = tst.kubeCl.CoreV1().Secrets("d8-cloud-provider-yandex").Create(t.Context(), &apiv1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "d8-cloud-provider-yandex-parameters", Namespace: "d8-cloud-provider-yandex"},
+				Data:       map[string][]byte{"configSource": []byte("moduleConfig")},
+			}, metav1.CreateOptions{})
+			require.NoError(t, err)
+			tst.kubeCl.Discovery().(*fakediscovery.FakeDiscovery).Resources = []*metav1.APIResourceList{{
+				GroupVersion: "deckhouse.io/v1",
+				APIResources: []metav1.APIResource{{
+					Name: "yandexinstanceclasses", Kind: "YandexInstanceClass", Verbs: metav1.Verbs{"get", "list"},
+				}},
+			}}
+
+			metaConfig, err := ParseConfigFromCluster(t.Context(), tst.kubeCl, tst.validatorProvider, globalOptions(), "")
+			require.NoError(t, err)
+			require.NotNil(t, metaConfig.InfraProvider)
+			require.NotNil(t, metaConfig.InfraProvider.Spec.Cluster)
+			require.NotNil(t, metaConfig.InfraProvider.Spec.Cluster.SSHPublicKey)
+			require.Equal(t, "customSSHKey", metaConfig.InfraProvider.Spec.Cluster.SSHPublicKey.Field)
 		})
 
 		t.Run("mc-flow and legacy: both markers loaded, PCC kept for typed fields", func(t *testing.T) {

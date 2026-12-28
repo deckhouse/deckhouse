@@ -210,6 +210,22 @@ data:
 		})
 	})
 
+	stateA := HookExecutionConfigInit(initValuesString, `{}`)
+	stateA.RegisterCRD("deckhouse.io", "v1alpha1", "ModuleConfig", false)
+	stateA.RegisterCRD("deckhouse.io", "v1", "YandexInstanceClass", false)
+	stateA.RegisterCRD("deckhouse.io", "v1", "NodeGroup", false)
+	Context("State A: PCC only", func() {
+		BeforeEach(func() {
+			stateA.BindingContexts.Set(stateA.KubeStateSet(stateB))
+			stateA.RunHook()
+		})
+
+		It("keeps clusterConfiguration authoritative", func() {
+			Expect(stateA).To(ExecuteSuccessfully())
+			Expect(stateA.ValuesGet("cloudProviderYandex.internal.configSource").String()).To(Equal("clusterConfiguration"))
+		})
+	})
+
 	// ---- Context b: Provider data is successfully discovered (State B — migration) ----
 	b := HookExecutionConfigInit(initValuesString, `{}`)
 	b.RegisterCRD("deckhouse.io", "v1alpha1", "ModuleConfig", false)
@@ -219,6 +235,11 @@ data:
 		BeforeEach(func() {
 			b.BindingContexts.Set(b.KubeStateSet(stateB + "\n---\n" + moduleConfigV1))
 			b.RunHook()
+		})
+
+		It("keeps clusterConfiguration authoritative during migration", func() {
+			Expect(b).To(ExecuteSuccessfully())
+			Expect(b.ValuesGet("cloudProviderYandex.internal.configSource").String()).To(Equal("clusterConfiguration"))
 		})
 
 		It("Discovery data values should be gathered from discovered data", func() {
@@ -367,6 +388,11 @@ cloudProviderYandex:
 		BeforeEach(func() {
 			migratedCluster.BindingContexts.Set(migratedCluster.KubeStateSet(credentialSecretState + "\n---\n" + moduleConfigV2))
 			migratedCluster.RunHook()
+		})
+
+		It("switches to ModuleConfig only after migration", func() {
+			Expect(migratedCluster).To(ExecuteSuccessfully())
+			Expect(migratedCluster.ValuesGet("cloudProviderYandex.internal.configSource").String()).To(Equal("moduleConfig"))
 		})
 
 		It("Hook should succeed and delete the migration artifacts", func() {

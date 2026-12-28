@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/yaml"
 
+	registry_const "github.com/deckhouse/deckhouse/go_lib/registry/const"
 	"github.com/deckhouse/deckhouse/go_lib/registry/models/initconfig"
 	"github.com/deckhouse/deckhouse/go_lib/registry/models/moduleconfig"
 
@@ -72,7 +73,7 @@ func LoadConfigFromFile(
 	}
 
 	if globalOptions.EnsureCandiAvailable {
-		registryConf, err := buildRegistryConfig(docs)
+		registryConf, _, err := buildRegistryConfig(docs)
 		if err != nil {
 			return nil, err
 		}
@@ -106,12 +107,20 @@ func LoadConfigFromFile(
 	}
 
 	if metaConfig.ClusterType == CloudClusterType && len(metaConfig.ProviderClusterConfig) == 0 {
-		if ProviderRequiresClusterConfig(metaConfig.ProviderName) {
+		if providerClusterConfigRequired(metaConfig, globalOptions) {
 			return nil, fmt.Errorf("ProviderClusterConfiguration section is required for a Cloud cluster.")
 		}
 	}
 
 	return metaConfig, nil
+}
+
+func providerClusterConfigRequired(metaConfig *MetaConfig, globalOptions *options.GlobalOptions) bool {
+	if metaConfig.ProviderName == "" || !IsInternalCloudProviderBundle(metaConfig.ProviderName, globalOptions) {
+		return false
+	}
+
+	return metaConfig.InfraProvider == nil || !metaConfig.HasEnabledProviderModuleConfig()
 }
 
 func numerateManifestLines(manifest []byte) string {
@@ -148,7 +157,7 @@ func ParseConfig(
 		content = content + "\n\n---\n\n" + string(fileContent)
 	}
 
-	bundleDir, err := ensureProviderBundleFromConfig(ctx, libdhctlyaml.SplitYAML(content), globalOptions)
+	bundleDir, err := ensureProviderBundleFromConfig(ctx, libdhctlyaml.SplitYAML(content), globalOptions, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("prepare provider bundle: %w", err)
 	}
@@ -267,11 +276,11 @@ func prepareClusterProviderBundle(
 	provider string,
 	registryData func(ctx context.Context) (registrydata.RegistryData, error),
 	globalOptions *options.GlobalOptions,
+	allowOffline bool,
 ) (string, error) {
-	if IsInternalCloudProviderBundle(provider, globalOptions) {
+	if provider == "" {
 		return "", nil
 	}
-
 	lookup := clusterModuleDocs(
 		func(context.Context) (*client.KubernetesClient, error) { return kubeCl, nil },
 		provider,
@@ -285,10 +294,18 @@ func prepareClusterProviderBundle(
 		if data.ThroughStoreTunnel {
 			return data.Config, bundleRegistryFromClusterStore, err
 		}
+		if allowOffline && !data.FromUpstream &&
+			(err != nil || data.Config == nil || data.Config.GetRegistry() == "" || registry_const.IsInCluster(data.Config.GetRegistry())) {
+			return data.Config, bundleRegistryFromClusterFallback, err
+		}
+
 		return data.Config, bundleRegistryFromCluster, err
 	}
 
-	bundleDir, _, err := updateProviderBundle(ctx, provider, lookup, registry, globalOptions)
+	bundleDir, _, err := updateProviderBundle(ctx, provider, lookup, registry, globalOptions, allowOffline)
+	if err != nil && IsInternalCloudProviderBundle(provider, globalOptions) && errors.Is(err, errInstallerProviderBundleNotPinned) {
+		return "", nil
+	}
 	if err != nil {
 		return "", fmt.Errorf("prepare provider bundle: %w", err)
 	}
@@ -318,7 +335,7 @@ func parseConfigFromCluster(ctx context.Context, kubeCl *client.KubernetesClient
 		}
 	}
 
-	bundleDir, err := prepareClusterProviderBundle(ctx, kubeCl, cloudProvider, registryData, globalOptions)
+	bundleDir, err := prepareClusterProviderBundle(ctx, kubeCl, cloudProvider, registryData, globalOptions, false)
 	if err != nil {
 		return nil, err
 	}
@@ -344,15 +361,23 @@ func parseConfigFromCluster(ctx context.Context, kubeCl *client.KubernetesClient
 
 	schemaStore := NewSchemaStore(globalOptions)
 
-	_, err = schemaStore.Validate(ctx, &clusterConfig.Raw)
+	_, err = schemaStore.Validate(ctx, &clusterConfig.Raw, ValidateOptionProviderBundleDir(bundleDir))
 	if err != nil {
 		return nil, err
 	}
 
 	metaConfig.ClusterConfig = clusterConfig.Parsed
 	metaConfig.ClusterType = clusterConfig.Type
+	metaConfig.ProviderName = cloudProvider
 
-	_, err = DoByClusterType(ctx, metaConfig, newFromClusterMetaConfigFiller(kubeCl, schemaStore))
+	if err := loadInfraProviderDescriptor(metaConfig, globalOptions); err != nil {
+		return nil, err
+	}
+
+	filler := newFromClusterMetaConfigFiller(kubeCl, schemaStore)
+	filler.providerBundleDir = bundleDir
+
+	_, err = DoByClusterType(ctx, metaConfig, filler)
 	if err != nil {
 		return nil, err
 	}
@@ -362,14 +387,23 @@ func parseConfigFromCluster(ctx context.Context, kubeCl *client.KubernetesClient
 	// above has already populated ProviderName (and the mc-flow ModuleConfig or
 	// legacy ProviderClusterConfig).
 	if clusterConfig.Type == CloudClusterType {
-		cv, err := CloudProviderVarsFromCluster(ctx, kubeCl, metaConfig.ProviderName)
+		cv, err := cloudProviderVarsFromCluster(ctx, kubeCl, metaConfig.ProviderName, metaConfig.InfraProvider)
 		if err != nil {
 			return nil, fmt.Errorf("read cloud provider resources: %w", err)
 		}
 		metaConfig.CloudProviderVars = cv
 	}
 
-	return metaConfig.Prepare(ctx, validatorProvider)
+	prepared, err := metaConfig.Prepare(ctx, validatorProvider)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := loadInfraProviderDescriptor(prepared, globalOptions); err != nil {
+		return nil, err
+	}
+
+	return prepared, nil
 }
 
 // parseDocument
@@ -448,23 +482,49 @@ func parseDocument(ctx context.Context, doc string, metaConfig *MetaConfig, sche
 	}
 
 	found := false
-	switch {
-	case index.Kind == "InitConfiguration":
+
+	switch index.Kind {
+	case "InitConfiguration":
 		dhlog.FromContext(ctx).DebugContext(ctx, "Found InitConfiguration")
 		metaConfig.InitClusterConfig = data
 		found = true
-	case index.Kind == "ClusterConfiguration":
+	case "ClusterConfiguration":
 		dhlog.FromContext(ctx).DebugContext(ctx, "Found ClusterConfiguration")
 		metaConfig.ClusterConfig = data
 		found = true
-	case index.Kind == "StaticClusterConfiguration":
+	case "StaticClusterConfiguration":
 		dhlog.FromContext(ctx).DebugContext(ctx, "Found StaticClusterConfiguration")
 		metaConfig.StaticClusterConfig = data
 		found = true
-	case strings.HasSuffix(index.Kind, "ClusterConfiguration"):
-		dhlog.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("Found %s", index.Kind))
-		metaConfig.ProviderClusterConfig = data
-		found = true
+	default:
+		providerKind := ""
+		knownProvider := false
+
+		providerName := metaConfig.OriginalProviderName
+		if providerName == "" {
+			providerName = metaConfig.ProviderName
+		}
+
+		if providerName != "" && !options.deferProviderValidation && !options.skipSchemaValidation {
+			providerKind, knownProvider, err = resolveProviderKindForStore(providerName, options.providerBundleDir, schemaStore)
+			if err != nil {
+				return false, err
+			}
+		}
+
+		descriptorDeclaresKind := knownProvider && providerKind != ""
+		if descriptorDeclaresKind && index.Kind != providerKind && strings.HasSuffix(index.Kind, "ClusterConfiguration") {
+			return false, fmt.Errorf("unknown kind, expected %q", providerKind)
+		}
+
+		matchesProviderKind := (descriptorDeclaresKind && index.Kind == providerKind) ||
+			(!descriptorDeclaresKind && strings.HasSuffix(index.Kind, "ClusterConfiguration"))
+		if matchesProviderKind {
+			dhlog.FromContext(ctx).DebugContext(ctx, fmt.Sprintf("Found %s", index.Kind))
+
+			metaConfig.ProviderClusterConfig = data
+			found = true
+		}
 	}
 
 	return found, nil
@@ -550,7 +610,13 @@ func ParseConfigFromData(
 	resourcesDocs := make([]string, 0, len(docs))
 	errs := &ValidationError{}
 
-	metaConfig := MetaConfig{}
+	providerName, providerNameErr := originalCloudProviderNameFromDocs(docs)
+	if providerNameErr != nil {
+		// The parse loop below reports malformed documents; this scan only enables PCC kind checks.
+		providerName = ""
+	}
+
+	metaConfig := MetaConfig{OriginalProviderName: providerName}
 	for _, doc := range docs {
 		// Check for merged documents before parsing
 		if err := detectMergedDocuments(doc); err != nil {
@@ -632,12 +698,33 @@ deckhouse: {}
 		return nil, err
 	}
 
-	return metaConfig.Prepare(ctx, validatorProvider)
+	if providerName != "" {
+		metaConfig.ProviderName = strings.ToLower(providerName)
+		if !options.deferProviderValidation {
+			if err := loadInfraProviderDescriptor(&metaConfig, globalOptions); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	prepared, err := metaConfig.Prepare(ctx, validatorProvider)
+	if err != nil {
+		return nil, err
+	}
+
+	if !options.deferProviderValidation {
+		if err := loadInfraProviderDescriptor(prepared, globalOptions); err != nil {
+			return nil, err
+		}
+	}
+
+	return prepared, nil
 }
 
 // ParseConfigFromDataEnsureProvider is ParseConfigFromData that first prepares the provider bundle
-// configData names, unless a bundle dir is passed in with ValidateOptionProviderBundleDir. Registry
-// access found in configData is copied onto DeckhouseConfig for the lazy provider downloads.
+// configData names, unless ValidateOptionProviderBundleDir is passed, including an empty directory
+// for a provider using local candi. Registry access found in configData is copied onto DeckhouseConfig
+// for the lazy provider downloads.
 func ParseConfigFromDataEnsureProvider(
 	ctx context.Context,
 	configData string,
@@ -650,8 +737,8 @@ func ParseConfigFromDataEnsureProvider(
 	docs := input.YAMLSplitRegexp.Split(strings.TrimSpace(configData), -1)
 
 	// Whoever delivered the bundle chose the build. This parse prepares one only when none was handed in.
-	if applyOptions(opts...).providerBundleDir == "" {
-		bundleDir, err := ensureProviderBundleFromConfig(ctx, docs, globalOptions)
+	if !applyOptions(opts...).providerBundleDirSet {
+		bundleDir, err := ensureProviderBundleFromConfig(ctx, docs, globalOptions, opts...)
 		if err != nil {
 			return nil, fmt.Errorf("prepare provider bundle: %w", err)
 		}
@@ -783,22 +870,24 @@ func moduleShippedInImage(moduleName string, globalOptions *options.GlobalOption
 // buildRegistryConfig derives an OCI registry config from the input documents
 // (InitConfiguration and/or ModuleConfig "deckhouse"). Only called when
 // candi or provider schemas need to be downloaded.
-func buildRegistryConfig(docs []string) (*image.RegistryConfig, error) {
+func buildRegistryConfig(docs []string) (*image.RegistryConfig, bool, error) {
 	provider, err := RegistryConfigProvider(docs)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	remoteData, err := provider.RemoteData()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return image.NewRegistryConfig(
+	conf, err := image.NewRegistryConfig(
 		string(remoteData.Scheme),
 		remoteData.ImagesRepo,
 		remoteData.Username,
 		remoteData.Password,
 		remoteData.CA,
 	)
+
+	return conf, provider.UsesDefaultRegistry(), err
 }
 
 func RegistryConfigProvider(docs []string) (*registry.ConfigProvider, error) {
@@ -938,22 +1027,27 @@ func PrepareCandiDir(ctx context.Context, kubeCl *client.KubernetesClient, globa
 // edit provider-cluster-configuration` — and the schema store reads only candi by itself. Called
 // after PrepareCandiDir: the schema store is built once per process, by the first call that needs it.
 func PrepareProviderBundle(ctx context.Context, kubeCl *client.KubernetesClient, globalOptions *options.GlobalOptions) error {
+	_, err := PrepareProviderBundleDir(ctx, kubeCl, globalOptions)
+	return err
+}
+
+func PrepareProviderBundleDir(ctx context.Context, kubeCl *client.KubernetesClient, globalOptions *options.GlobalOptions) (string, error) {
 	// test only
 	if globalOptions == nil {
-		return nil
+		return "", nil
 	}
 
 	clusterConfig, err := readClusterConfigFromCluster(ctx, kubeCl)
 	if err != nil {
-		return fmt.Errorf("read cluster configuration: %w", err)
+		return "", fmt.Errorf("read cluster configuration: %w", err)
 	}
 
-	_, err = prepareClusterProviderBundle(
+	return prepareClusterProviderBundle(
 		ctx, kubeCl, clusterConfig.Provider,
 		clusterRegistryData(kubeCl, globalOptions.KubeInCluster),
 		withDownloadDir(globalOptions),
+		!globalOptions.KubeInCluster,
 	)
-	return err
 }
 
 func GetRPPSignCheck() bool {

@@ -26,6 +26,7 @@ import (
 
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/sdk"
+	hooktypes "github.com/flant/shell-operator/pkg/kube_events_manager/types"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -37,11 +38,12 @@ import (
 )
 
 const (
-	helmResourcePolicyAnnotation = "helm.sh/resource-policy"
-	capiNamespace                = "d8-cloud-instance-manager"
-	helmManagedSelector          = "app.kubernetes.io/managed-by=Helm"
-	manualBootstrapSecretPrefix  = "manual-bootstrap-for-"
-	capiCredentialsSecretName    = "capi-user-credentials"
+	helmResourcePolicyAnnotation   = "helm.sh/resource-policy"
+	capiNamespace                  = "d8-cloud-instance-manager"
+	helmManagedSelector            = "app.kubernetes.io/managed-by=Helm"
+	manualBootstrapSecretPrefix    = "manual-bootstrap-for-"
+	capiCredentialsSecretName      = "capi-user-credentials"
+	keepPolicyLegacySecretSnapshot = "keep_policy_legacy_secret"
 )
 
 // zoneHashedSecretName matches <ng>-<sha256(clusterUUID+zone)[:8]>, the name both the CAPI
@@ -93,12 +95,51 @@ var mcmStoredVersions = []string{"v1alpha1"}
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	Queue:        "/modules/node-manager/set-keep-policy-on-capi-resources",
 	OnBeforeHelm: &go_hook.OrderedConfig{Order: 5},
+	Kubernetes: []go_hook.KubernetesConfig{
+		infraProviderBinding(),
+		{
+			Name: keepPolicyLegacySecretSnapshot, ApiVersion: "v1", Kind: "Secret",
+			NamespaceSelector: &hooktypes.NamespaceSelector{NameSelector: &hooktypes.NameSelector{MatchNames: []string{"kube-system"}}},
+			NameSelector:      &hooktypes.NameSelector{MatchNames: []string{"d8-node-manager-cloud-provider"}},
+			FilterFunc: func(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+				return obj.GetAnnotations()[dualPublishAnnotation] == "true", nil
+			},
+		},
+	},
 }, dependency.WithExternalDependencies(setKeepPolicyOnCapiResources))
 
 // Remove in 1.81: the hook only protects objects adopted during the #21372 and #22899
 // migrations, and an upgrade from a pre-migration release is impossible once 1.81 is the
 // oldest supported hop.
 func setKeepPolicyOnCapiResources(ctx context.Context, input *go_hook.HookInput, dc dependency.Container) error {
+	provider, err := readInfraProvider(input)
+	if err != nil {
+		return err
+	}
+
+	state := infraProviderState(provider)
+	if state == infraProviderUnknown || state == infraProviderActive || state == infraProviderRejected {
+		return nil
+	}
+
+	legacySnapshots := input.Snapshots.Get(keepPolicyLegacySecretSnapshot)
+	legacyExists := len(legacySnapshots) > 0
+
+	dualPublish := false
+	if legacyExists {
+		if err := legacySnapshots[0].UnmarshalTo(&dualPublish); err != nil {
+			return fmt.Errorf("read legacy dual-publish marker: %w", err)
+		}
+	}
+
+	if state == infraProviderModuleDowngraded && (!legacyExists || dualPublish) {
+		return nil
+	}
+
+	if state == infraProviderAbsent && legacyExists && dualPublish {
+		return nil
+	}
+
 	k8sClient, err := dc.GetK8sClient()
 	if err != nil {
 		return fmt.Errorf("get k8s client: %w", err)

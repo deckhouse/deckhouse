@@ -224,10 +224,9 @@ func TestBuildMCMMachineDeployment_NodeTemplate(t *testing.T) {
 	assert.Equal(t, map[string]interface{}{"key": "k2", "effect": "NoExecute"}, taints[1])
 }
 
-// TestBuildMCMMachineDeployment_AWSSpot covers the creationTimeout 5m addition.
-func TestBuildMCMMachineDeployment_AWSSpot(t *testing.T) {
+func TestBuildMCMMachineDeployment_CreationTimeout(t *testing.T) {
 	resolved := resolvedFromSpecJSON(t, `{}`)
-	md := buildMCMMachineDeployment(mcmMachineDeploymentInput{resolved: resolved, ngName: "worker", zone: "z", awsSpot: true})
+	md := buildMCMMachineDeployment(mcmMachineDeploymentInput{resolved: resolved, ngName: "worker", zone: "z", creationTimeout: "7m"})
 	ts := mdTemplateSpec(t, md.Object)
-	assert.Equal(t, "5m", ts["creationTimeout"])
+	assert.Equal(t, "7m", ts["creationTimeout"])
 }

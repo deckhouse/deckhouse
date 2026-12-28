@@ -111,7 +111,7 @@ func handleDeploymentRequired(_ context.Context, input *go_hook.HookInput) error
 	// and we do not need to deploy machine controller manager
 	// for these provider don't have machineClassKind settings or this setting is empty
 	mcmInstanceClassRaw := input.Values.Get("nodeManager.internal.cloudProvider.machineClassKind")
-	if mcmInstanceClassRaw.Exists() && mcmInstanceClassRaw.String() != "" {
+	if input.Values.Get("nodeManager.internal.mcmEnabled").Bool() || (mcmInstanceClassRaw.Exists() && mcmInstanceClassRaw.String() != "") {
 		snaps := input.Snapshots.Get("node_group")
 		for nodeGroup, err := range sdkobjectpatch.SnapshotIter[depRequiredNG](snaps) {
 			if err != nil {

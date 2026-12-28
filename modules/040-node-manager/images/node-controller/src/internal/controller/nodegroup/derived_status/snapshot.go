@@ -18,6 +18,7 @@ package derived_status
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/Masterminds/semver/v3"
@@ -188,13 +189,22 @@ func (s *Service) BuildSnapshot(ctx context.Context, ng *v1.NodeGroup, provider 
 	// NodeInfo from, and ResourcesLeft then fails with "No node info for: <group>": up to
 	// cluster-autoscaler 1.34 that aborts the scale-up of every other group in the cluster too,
 	// from 1.35 only this group is skipped. So the capacity is calculated for every
-	// NodeGroup that can hold a machine, and still calculated only once.
+	// NodeGroup that can hold a machine.
 	if classRef.MaxPerZone > 0 {
 		catalog, err := s.readInstanceTypesCatalog(ctx)
 		if err != nil {
 			return Snapshot{}, err
 		}
 		templateCapacity, capacityErr := capacity.CalculateNodeTemplateCapacity(kind, spec, catalog)
+		if errors.Is(capacityErr, capacity.ErrUnknownCloudProvider) {
+			rules, err := cloudprovider.ResolveCapacityRules(ctx, s.Client, provider, kind)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			if rules != nil {
+				templateCapacity, capacityErr = capacity.CalculateNodeTemplateCapacityWithRules(kind, spec, catalog, rules)
+			}
+		}
 		snap.TemplateCapacity = templateCapacity
 
 		// Scale-from-zero alone publishes the value into the NodeGroup element and treats a failure

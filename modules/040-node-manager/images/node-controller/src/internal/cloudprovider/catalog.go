@@ -22,8 +22,10 @@ import (
 	"slices"
 	"strings"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,6 +39,24 @@ type Catalog struct {
 }
 
 // GetCatalog reads every provider registered in the cluster.
+func GetCatalogWithSecrets(ctx context.Context, r client.Reader, secrets SecretReader) (Catalog, error) {
+	snapshot, err := ResolveValidatedSnapshot(ctx, r, secrets)
+	if err != nil {
+		return Catalog{}, err
+	}
+
+	if snapshot != nil && !snapshot.ModuleDowngraded && !snapshotPending(snapshot) {
+		registration := snapshot.Registration
+		return NewCatalog([]Registration{registration}, registration), nil
+	}
+
+	return GetCatalog(ctx, r)
+}
+
+func snapshotPending(snapshot *ValidatedSnapshot) bool {
+	return apimeta.FindStatusCondition(snapshot.Provider.Status.Conditions, v1alpha1.ConditionAccepted) == nil
+}
+
 func GetCatalog(ctx context.Context, r client.Reader) (Catalog, error) {
 	all, err := allRegistrations(ctx, r)
 	if err != nil {
@@ -118,6 +138,15 @@ func (c Catalog) InstanceClassGVKs() []schema.GroupVersionKind {
 
 // RegistrationForNodeGroup resolves the provider one NodeGroup runs on, for callers that handle a single group
 // and hold no catalog.
+func RegistrationForNodeGroupWithSecrets(ctx context.Context, r client.Reader, secrets SecretReader, ng *v1.NodeGroup) (Registration, error) {
+	catalog, err := GetCatalogWithSecrets(ctx, r, secrets)
+	if err != nil {
+		return Registration{}, err
+	}
+
+	return catalog.ByNodeGroup(ng), nil
+}
+
 func RegistrationForNodeGroup(ctx context.Context, r client.Reader, ng *v1.NodeGroup) (Registration, error) {
 	catalog, err := GetCatalog(ctx, r)
 	if err != nil {

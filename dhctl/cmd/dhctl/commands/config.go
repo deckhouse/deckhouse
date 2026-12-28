@@ -110,6 +110,7 @@ func renderBashibleBundle(ctx context.Context, metaConfig *config.MetaConfig, op
 		templateController,
 		templateData,
 		metaConfig.ProviderName,
+		metaConfig.ProviderBundleDir,
 		"",
 		&opts.Global,
 	)

@@ -53,6 +53,7 @@ aggregationRule:
   clusterRoleSelectors:
     - matchLabels:
         cluster.x-k8s.io/aggregate-to-manager: "true"
+    # Provider modules contribute their dynamically named infrastructure resources here.
     - matchLabels:
         node-manager.deckhouse.io/aggregate-to-capi-controller-manager: "true"
 ---

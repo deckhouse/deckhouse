@@ -32,6 +32,27 @@ func TestGetImageFromDigestsFile(t *testing.T) {
 	require.Equal(t, "sha256:feed", digest)
 }
 
+func TestGetImageRejectsNullDigestData(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "top-level null", content: `null`},
+		{name: "provider section null", content: `{"cloudProviderVcd":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "images_digests.json")
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+			t.Setenv(ImagesDigestsFileEnv, path)
+
+			_, err := GetImage("cloudProviderVcd", "terraformManager")
+			require.Error(t, err)
+			require.NotErrorIs(t, err, ErrImageNotFound)
+			require.Contains(t, err.Error(), "null")
+		})
+	}
+}
+
 func TestGetImageDigestsFileMissingFails(t *testing.T) {
 	// A set-but-unreadable file must not silently fall back to embedded
 	// digests — that would resurrect the stale-digest bug.

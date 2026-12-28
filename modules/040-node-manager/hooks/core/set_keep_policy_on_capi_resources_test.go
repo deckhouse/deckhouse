@@ -17,6 +17,7 @@ limitations under the License.
 package core
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -420,11 +421,69 @@ type: Opaque
 
 var _ = Describe("node-manager :: hooks :: set_keep_policy_on_capi_resources ::", func() {
 	f := HookExecutionConfigInit(`{}`, `{}`)
+	f.RegisterCRD("deckhouse.io", "v1alpha1", "InfraProvider", false)
 
 	keepPolicy := func(name string) string {
 		secret := f.KubernetesResource("Secret", "d8-cloud-instance-manager", name)
 		return secret.Field(`metadata.annotations.helm\.sh/resource-policy`).String()
 	}
+
+	Context("with an InfraProvider", func() {
+		It("leaves legacy migration patches disabled", func() {
+			f.ValuesSet("nodeManager.internal.cloudProvider.capiClusterKind", "YandexCluster")
+			f.ValuesSet("nodeManager.internal.cloudProvider.capiClusterName", "legacy-cluster")
+			f.BindingContexts.Set(f.KubeStateSet(helmBootstrapSecretsState + "\n---\n" + infraProviderYandex))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(keepPolicy("manual-bootstrap-for-worker")).To(BeEmpty())
+		})
+	})
+
+	Context("with a downgraded InfraProvider", func() {
+		downgraded := strings.Replace(
+			strings.Replace(infraProviderYandex, `status: "True"`, `status: "False"`, 1),
+			"reason: Valid", "reason: ModuleDowngraded", 1,
+		)
+
+		It("does not patch keep while dual-publish is still active", func() {
+			dualPublished := strings.Replace(legacyYandexWithoutMCMParams, "  namespace: kube-system",
+				"  namespace: kube-system\n  annotations:\n    infra-provider.deckhouse.io/dual-publish: \"true\"", 1)
+			f.BindingContexts.Set(f.KubeStateSet(helmBootstrapSecretsState + "\n---\n" + downgraded + "\n---\n" + dualPublished))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(keepPolicy("manual-bootstrap-for-worker")).To(BeEmpty())
+		})
+
+		It("patches keep after dual-publish has stopped", func() {
+			f.BindingContexts.Set(f.KubeStateSet(helmBootstrapSecretsState + "\n---\n" + downgraded + "\n---\n" + legacyYandexWithoutMCMParams))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(keepPolicy("manual-bootstrap-for-worker")).To(Equal("keep"))
+		})
+
+		It("does not patch keep without a confirmed legacy registration", func() {
+			f.BindingContexts.Set(f.KubeStateSet(helmBootstrapSecretsState + "\n---\n" + downgraded))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(keepPolicy("manual-bootstrap-for-worker")).To(BeEmpty())
+		})
+	})
+
+	Context("with a dual-published legacy Secret and no InfraProvider", func() {
+		It("does not patch keep", func() {
+			dualPublished := strings.Replace(legacyYandexWithoutMCMParams, "  namespace: kube-system",
+				"  namespace: kube-system\n  annotations:\n    infra-provider.deckhouse.io/dual-publish: \"true\"", 1)
+			f.BindingContexts.Set(f.KubeStateSet(helmBootstrapSecretsState + "\n---\n" + dualPublished))
+			f.RunHook()
+
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(keepPolicy("manual-bootstrap-for-worker")).To(BeEmpty())
+		})
+	})
 
 	Context("with the bootstrap secrets helm used to render", func() {
 		BeforeEach(func() {

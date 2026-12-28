@@ -20,9 +20,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes/client"
@@ -67,6 +71,63 @@ func TestKubeEditWithoutKubeFlags(t *testing.T) {
 
 		require.EqualError(t, edit.Execute(), "no Kubernetes connection: give --kubeconfig or --kube-client-from-cluster", args)
 	}
+}
+
+func TestEditRejectsExistingLegacySecretWhenConfigSourceSelectsModuleConfig(t *testing.T) {
+	kubeCl := client.NewFakeKubernetesClient()
+	for _, secret := range []*corev1.Secret{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "d8-cluster-configuration", Namespace: "kube-system"},
+			Data: map[string][]byte{
+				"cluster-configuration.yaml": []byte("clusterType: Cloud\ncloud:\n  provider: yandex\n"),
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "d8-provider-cluster-configuration", Namespace: "kube-system"},
+			Data: map[string][]byte{
+				"cloud-provider-cluster-configuration.yaml": []byte("apiVersion: deckhouse.io/v1\nkind: YandexClusterConfiguration\n"),
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "d8-cloud-provider-yandex-parameters", Namespace: "d8-cloud-provider-yandex"},
+			Data:       map[string][]byte{v1alpha1.SecretKeyConfigSource: []byte("moduleConfig")},
+		},
+	} {
+		_, err := kubeCl.CoreV1().Secrets(secret.Namespace).Create(t.Context(), secret, metav1.CreateOptions{})
+		require.NoError(t, err)
+	}
+
+	provider := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "deckhouse.io/v1alpha1",
+		"kind":       "InfraProvider",
+		"metadata":   map[string]any{"name": "yandex"},
+		"spec": map[string]any{
+			"configuration": map[string]any{"moduleConfig": map[string]any{"name": "cloud-provider-yandex"}},
+			"machines": map[string]any{
+				"parametersRef": map[string]any{
+					"namespace": "d8-cloud-provider-yandex",
+					"name":      "d8-cloud-provider-yandex-parameters",
+				},
+				"instanceClass": map[string]any{"apiVersion": "deckhouse.io/v1", "kind": "YandexInstanceClass"},
+			},
+		},
+	}}
+	infraProviderGVR := schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1alpha1", Resource: "infraproviders"}
+	_, err := kubeCl.Dynamic().Resource(infraProviderGVR).Create(t.Context(), provider, metav1.CreateOptions{})
+	require.NoError(t, err)
+	moduleConfig := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "deckhouse.io/v1alpha1",
+		"kind":       "ModuleConfig",
+		"metadata":   map[string]any{"name": "cloud-provider-yandex"},
+		"spec":       map[string]any{"enabled": true, "version": float64(1), "settings": map[string]any{}},
+	}}
+	moduleConfigGVR := schema.GroupVersionResource{Group: "deckhouse.io", Version: "v1alpha1", Resource: "moduleconfigs"}
+	_, err = kubeCl.Dynamic().Resource(moduleConfigGVR).Create(t.Context(), moduleConfig, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	err = editSecret(t.Context(), kubeCl, options.New(), "provider-cluster-configuration",
+		"d8-provider-cluster-configuration", "cloud-provider-cluster-configuration.yaml")
+	require.ErrorContains(t, err, "configured via the cloud-provider ModuleConfig")
 }
 
 // An absent Secret is created with the labels bootstrap gives it: the validating webhook selects it by them.

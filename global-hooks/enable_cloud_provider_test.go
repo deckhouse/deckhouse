@@ -17,7 +17,9 @@ package hooks
 import (
 	"encoding/base64"
 	"fmt"
+	"strings"
 
+	"github.com/ettle/strcase"
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
 
@@ -25,6 +27,23 @@ import (
 )
 
 var _ = Describe("Global hooks :: enable_cloud_provider ::", func() {
+	knownProviders := []struct {
+		provider string
+		module   string
+	}{
+		{provider: "OpenStack", module: "cloudProviderOpenstack"},
+		{provider: "AWS", module: "cloudProviderAws"},
+		{provider: "GCP", module: "cloudProviderGcp"},
+		{provider: "Yandex", module: "cloudProviderYandex"},
+		{provider: "vSphere", module: "cloudProviderVsphere"},
+		{provider: "Azure", module: "cloudProviderAzure"},
+		{provider: "VCD", module: "cloudProviderVcd"},
+		{provider: "Zvirt", module: "cloudProviderZvirt"},
+		{provider: "Dynamix", module: "cloudProviderDynamix"},
+		{provider: "Huaweicloud", module: "cloudProviderHuaweicloud"},
+		{provider: "DVP", module: "cloudProviderDvp"},
+	}
+
 	secretManifest := func(content string) string {
 		return `
 apiVersion: v1
@@ -52,6 +71,18 @@ kubernetesVersion: "Automatic"
 	}
 	f := HookExecutionConfigInit(`{"global": {"discovery": {}}}`, `{}`)
 
+	assertOnlyKnownProviderEnabled := func(moduleToEnable string) {
+		for _, knownProvider := range knownProviders {
+			enabledFlag := fmt.Sprintf("%sEnabled", knownProvider.module)
+			if knownProvider.module == moduleToEnable {
+				Expect(f.ValuesGet(enabledFlag).Bool()).To(BeTrue())
+				continue
+			}
+
+			Expect(f.ValuesGet(enabledFlag).Exists()).To(BeFalse())
+		}
+	}
+
 	Context("Cluster has no d8-cluster-configuration secret", func() {
 		BeforeEach(func() {
 			f.BindingContexts.Set(f.KubeStateSet(``))
@@ -60,53 +91,73 @@ kubernetesVersion: "Automatic"
 
 		It("Should not enable any cloud providers", func() {
 			Expect(f).To(ExecuteSuccessfully())
-
-			for _, valuesName := range cloudProviderNameToModule {
-				Expect(f.ValuesGet(fmt.Sprintf("%sEnabled", valuesName)).Exists()).To(BeFalse())
-			}
+			assertOnlyKnownProviderEnabled("")
 		})
 	})
 
-	for provider, valueName := range cloudProviderNameToModule {
-		Context("Cluster has a d8-cluster-configuration secret with provider "+provider, func() {
-			provider := provider
-
+	for _, knownProvider := range knownProviders {
+		Context("Cluster has a d8-cluster-configuration secret with provider "+knownProvider.provider, func() {
 			BeforeEach(func() {
-				f.BindingContexts.Set(f.KubeStateSet(clusterConfigManifest(provider)))
+				f.BindingContexts.Set(f.KubeStateSet(clusterConfigManifest(knownProvider.provider)))
 				f.RunHook()
 			})
-			It("Should enable only one provider "+provider, func() {
+
+			It("Should enable only one provider "+knownProvider.provider, func() {
 				Expect(f).To(ExecuteSuccessfully())
-				for key, valuesName := range cloudProviderNameToModule {
-					if key == provider {
-						Expect(f.ValuesGet(fmt.Sprintf("%sEnabled", valuesName)).Bool()).To(BeTrue())
-						continue
-					}
-					Expect(f.ValuesGet(fmt.Sprintf("%sEnabled", valuesName)).Exists()).To(BeFalse())
-				}
+				assertOnlyKnownProviderEnabled(knownProvider.module)
 			})
 		})
 
-		Context("Cluster with "+valueName+" option in config", func() {
-			provider := provider
-
+		Context("Cluster with "+knownProvider.module+" option in config", func() {
 			BeforeEach(func() {
-				valueName := valueName
-
 				f.BindingContexts.Set(f.KubeStateSet(``))
-				f.ConfigValuesSetFromYaml(valueName, []byte("{}"))
+				f.ConfigValuesSetFromYaml(knownProvider.module, []byte("{}"))
 				f.RunHook()
 			})
-			It("Should enable only one provider "+provider, func() {
-				provider := provider
 
+			It("Should enable only one provider "+knownProvider.provider, func() {
 				Expect(f).To(ExecuteSuccessfully())
-				for key, value := range cloudProviderNameToModule {
-					if key == provider {
-						Expect(f.ValuesGet(fmt.Sprintf("%sEnabled", value)).Bool()).To(BeTrue())
-						continue
+				assertOnlyKnownProviderEnabled(knownProvider.module)
+			})
+		})
+	}
+
+	for _, providerConvention := range []struct {
+		provider string
+		module   string
+	}{
+		{provider: "Selectel", module: "cloudProviderSelectel"},
+		{provider: "VKCloud", module: "cloudProviderVkcloud"},
+		{provider: "my-cloud", module: "cloudProviderMyCloud"},
+		{provider: "My-Cloud", module: "cloudProviderMyCloud"},
+		{provider: "custom_provider"},
+		{provider: "Acme-"},
+		{provider: "Foo--Bar"},
+		{provider: "-Acme"},
+		{provider: "A"},
+		{provider: "1Cloud"},
+		{provider: `""`},
+		{provider: `"!!!"`},
+		{provider: `"my.cloud"`},
+		{provider: `"--__"`},
+	} {
+		Context("Cluster has a d8-cluster-configuration secret with provider "+providerConvention.provider, func() {
+			BeforeEach(func() {
+				f.BindingContexts.Set(f.KubeStateSet(clusterConfigManifest(providerConvention.provider)))
+				f.RunHook()
+			})
+
+			It("Should apply the module naming convention", func() {
+				Expect(f).To(ExecuteSuccessfully())
+				assertOnlyKnownProviderEnabled("")
+
+				if providerConvention.module != "" {
+					Expect(f.ValuesGet(providerConvention.module + "Enabled").Bool()).To(BeTrue())
+					Expect(strcase.ToKebab(providerConvention.module)).To(Equal("cloud-provider-" + strings.ToLower(providerConvention.provider)))
+				} else {
+					for key := range f.ValuesGet("@this").Map() {
+						Expect(strings.HasPrefix(key, "cloudProvider")).To(BeFalse(), "unexpected flag %s for invalid provider %s", key, providerConvention.provider)
 					}
-					Expect(f.ValuesGet(fmt.Sprintf("%sEnabled", value)).Exists()).To(BeFalse())
 				}
 			})
 		})
@@ -126,16 +177,122 @@ defaultCRI: Containerd
 
 `
 		BeforeEach(func() {
+			f.ValuesSet("cloudProviderAwsEnabled", true)
+			f.ValuesSet("cloudProviderSelectelEnabled", true)
+			f.ValuesSet("cloudProviderCustomEnabled", true)
+			f.ValuesSet("infraProviderBaremetalEnabled", true)
 			f.BindingContexts.Set(f.KubeStateSet(secretManifest(clusterConf)))
 			f.RunHook()
 		})
-		It("Should not enable any provider", func() {
+
+		It("Should clear all cloud provider flags and preserve non-cloud provider flags", func() {
 			Expect(f).To(ExecuteSuccessfully())
-
-			for valueName := range cloudProviderNameToModule {
-				Expect(f.ValuesGet(fmt.Sprintf("%sEnabled", valueName)).Exists()).To(BeFalse())
-
-			}
+			assertOnlyKnownProviderEnabled("")
+			Expect(f.ValuesGet("cloudProviderSelectelEnabled").Exists()).To(BeFalse())
+			Expect(f.ValuesGet("cloudProviderCustomEnabled").Exists()).To(BeFalse())
+			Expect(f.ValuesGet("infraProviderBaremetalEnabled").Bool()).To(BeTrue())
 		})
 	})
+
+	Context("Cluster switches from an external provider to AWS", func() {
+		BeforeEach(func() {
+			f.ValuesSet("cloudProviderGcpEnabled", true)
+			f.ValuesSet("cloudProviderSelectelEnabled", true)
+			f.ValuesSet("infraProviderBaremetalEnabled", true)
+			f.BindingContexts.Set(f.KubeStateSet(clusterConfigManifest("AWS")))
+			f.RunHook()
+		})
+
+		It("Should disable stale external cloud provider and preserve non-cloud provider flags", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			assertOnlyKnownProviderEnabled("cloudProviderAws")
+			Expect(f.ValuesGet("cloudProviderSelectelEnabled").Exists()).To(BeFalse())
+			Expect(f.ValuesGet("infraProviderBaremetalEnabled").Bool()).To(BeTrue())
+		})
+	})
+
+	Context("Cluster switches from external provider A to external provider B", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(``))
+			f.ConfigValuesSetFromYaml("cloudProviderAlpha", []byte("{}"))
+			f.RunHook()
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("cloudProviderAlphaEnabled").Bool()).To(BeTrue())
+
+			f.ConfigValuesDelete("cloudProviderAlpha")
+			f.ConfigValuesSetFromYaml("cloudProviderBeta", []byte("{}"))
+			f.RunHook()
+		})
+
+		It("Should disable external provider A and enable external provider B", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			assertOnlyKnownProviderEnabled("")
+			Expect(f.ValuesGet("cloudProviderAlphaEnabled").Exists()).To(BeFalse())
+			Expect(f.ValuesGet("cloudProviderBetaEnabled").Bool()).To(BeTrue())
+		})
+	})
+
+	Context("Cluster has an external provider in config", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(``))
+			f.ConfigValuesSetFromYaml("cloudProviderCustom", []byte("{}"))
+			f.RunHook()
+		})
+
+		It("Should enable the external provider", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			assertOnlyKnownProviderEnabled("")
+			Expect(f.ValuesGet("cloudProviderCustomEnabled").Bool()).To(BeTrue())
+		})
+	})
+
+	Context("Cluster has multiple providers in config", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(``))
+			f.ConfigValuesSetFromYaml("cloudProviderZvirt", []byte("{}"))
+			f.ConfigValuesSetFromYaml("cloudProviderCustom", []byte("{}"))
+			f.ConfigValuesSetFromYaml("cloudProviderAws", []byte("{}"))
+			f.RunHook()
+		})
+
+		It("Should select the lexicographically first module", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			assertOnlyKnownProviderEnabled("cloudProviderAws")
+			Expect(f.ValuesGet("cloudProviderCustomEnabled").Exists()).To(BeFalse())
+		})
+	})
+
+	Context("Cluster has provider enabled flags in config", func() {
+		BeforeEach(func() {
+			f.BindingContexts.Set(f.KubeStateSet(``))
+			f.ConfigValuesSetFromYaml("cloudProviderSelectel", []byte("{}"))
+			f.ConfigValuesSetFromYaml("cloudProviderCustomEnabled", []byte("{}"))
+			f.RunHook()
+		})
+
+		It("Should ignore enabled flags during provider discovery", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("cloudProviderSelectelEnabled").Bool()).To(BeTrue())
+			Expect(f.ValuesGet("cloudProviderCustomEnabledEnabled").Exists()).To(BeFalse())
+		})
+	})
+
+	for _, malformedCloud := range []string{
+		"cloud: invalid",
+		"cloud:\n  provider: [AWS]",
+		"cloud:\n  provider:\n    name: AWS",
+	} {
+		Context("Cluster has malformed cloud configuration", func() {
+			BeforeEach(func() {
+				clusterConfig := "apiVersion: deckhouse.io/v1\nkind: ClusterConfiguration\n" + malformedCloud + "\n"
+				f.BindingContexts.Set(f.KubeStateSet(secretManifest(clusterConfig)))
+				f.RunHook()
+			})
+
+			It("Should not panic", func() {
+				Expect(f).To(ExecuteSuccessfully())
+				assertOnlyKnownProviderEnabled("")
+			})
+		})
+	}
 })

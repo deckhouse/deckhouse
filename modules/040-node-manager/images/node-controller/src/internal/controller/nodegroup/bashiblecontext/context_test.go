@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/yaml"
 
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	providermock "github.com/deckhouse/node-controller/internal/cloudprovider/mock"
 )
 
@@ -141,7 +142,7 @@ func TestWriteSecret_UpsertsInputYAML(t *testing.T) {
 	)
 	nodeGroups := []map[string]interface{}{{"name": "worker", "nodeType": "CloudEphemeral"}}
 
-	require.NoError(t, s.WriteSecret(context.Background(), nodeGroups, testRegistry(t, s)))
+	require.NoError(t, s.WriteSecret(t.Context(), nodeGroups, testRegistry(t, s)))
 
 	got := &corev1.Secret{}
 	require.NoError(t, s.Client.Get(context.Background(),
@@ -170,4 +171,31 @@ func TestWriteSecret_UpsertsInputYAML(t *testing.T) {
 		types.NamespacedName{Namespace: secretNamespace, Name: secretName}, got))
 	require.NoError(t, yaml.Unmarshal(got.Data[secretInputKey], &parsed))
 	assert.Equal(t, "uuid-2", parsed["clusterUUID"])
+}
+
+func TestBuild_InfraProviderContextContainsNoSecretParameters(t *testing.T) {
+	const marker = "do-not-expose-parameters-yaml"
+
+	registration := cloudprovider.Registration{
+		Type: "yandex", FromInfraProvider: true,
+		Data: map[string]any{
+			"type":            "yandex",
+			"parameters.yaml": "password: " + marker,
+			"yandex":          map[string]any{"serviceAccountJSON": marker},
+		},
+	}
+	catalog := cloudprovider.NewCatalog([]cloudprovider.Registration{registration}, registration)
+	input, err := newService(t, endpointSlice([]string{"10.0.0.1"}, "https", 6443)).Build(t.Context(), Globals{}, []map[string]any{{
+		"name": "worker", "cloudProviderType": "yandex",
+	}}, catalog)
+	require.NoError(t, err)
+
+	raw, err := yaml.Marshal(input)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), marker)
+
+	providers := input["cloudProviders"].([]map[string]any)
+	assert.Equal(t, "yandex", providers[0]["type"])
+	assert.Equal(t, "yandex", input["cloudProvider"].(map[string]any)["type"])
+	assert.Equal(t, "yandex", input["nodeGroups"].([]map[string]any)[0]["cloudProviderType"])
 }

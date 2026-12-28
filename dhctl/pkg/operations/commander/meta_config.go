@@ -54,9 +54,9 @@ func ParseMetaConfig(ctx context.Context, stateCache state.Cache, params *Comman
 	// Commander does not send registry access in the request: the bundle is delivered with the
 	// registry of the target cluster, and the parse below gets its directory instead of resolving
 	// one with no registry access.
-	bundleDir := ""
+	var providerBundleOption config.ValidateOption
 	if kubeClient != nil {
-		bundleDir, err = ensureProviderBundle(ctx, stateCache, kubeClient, params, globalOptions, operation)
+		providerBundleOption, err = ensureProviderBundle(ctx, stateCache, kubeClient, params, globalOptions, operation)
 		if err != nil {
 			return nil, fmt.Errorf("ensure provider bundle from cluster: %w", err)
 		}
@@ -93,18 +93,18 @@ func ParseMetaConfig(ctx context.Context, stateCache state.Cache, params *Comman
 		string(params.ProviderClusterConfigurationData),
 		string(params.ResourcesData),
 	)
-	metaConfig, err := config.ParseConfigFromDataEnsureProvider(
-		ctx,
-		configData,
-		infrastructureprovider.MetaConfigValidatorProvider(),
-		globalOptions,
+	validateOptions := []config.ValidateOption{
 		config.ValidateOptionCommanderMode(true),
 		config.ValidateOptionStrictUnmarshal(true),
 		config.ValidateOptionValidateExtensions(true),
 		config.ValidateOptionOperation(operation),
 		config.ValidateOptionModuleConfigsFromCluster(moduleConfigs),
-		config.ValidateOptionProviderBundleDir(bundleDir),
-	)
+	}
+	if providerBundleOption != nil {
+		validateOptions = append(validateOptions, providerBundleOption)
+	}
+
+	metaConfig, err := config.ParseConfigFromDataEnsureProvider(ctx, configData, infrastructureprovider.MetaConfigValidatorProvider(), globalOptions, validateOptions...)
 	if err != nil {
 		// These are the resources of an existing cluster, and Proxy or Local in them needs the
 		// existing cluster's wording of the refusal, not the one for a new installation.
@@ -144,52 +144,58 @@ func ensureProviderBundle(
 	params *CommanderModeParams,
 	globalOptions *options.GlobalOptions,
 	operation infrastructureprovider.DhctlOperation,
-) (string, error) {
+) (config.ValidateOption, error) {
 	clusterConfig := string(params.ClusterConfigurationData)
 
 	bundleDir, digest, err := config.EnsureProviderBundleFromCluster(ctx, kubeClient, clusterConfig, globalOptions)
 	if err != nil {
 		if operation != infrastructureprovider.DhctlOperationDestroy {
-			return "", err
+			return nil, err
 		}
 		return recordedProviderBundle(ctx, stateCache, clusterConfig, globalOptions, err)
 	}
 	if bundleDir == "" {
-		return "", nil
+		return nil, nil
 	}
 
 	if err := stateCache.Save(ctx, providerBundleDigestCacheKey, []byte(digest)); err != nil {
-		return "", fmt.Errorf("save provider bundle digest to state cache: %w", err)
+		return nil, fmt.Errorf("save provider bundle digest to state cache: %w", err)
 	}
 
-	return bundleDir, nil
+	return config.ValidateOptionProviderBundleDir(bundleDir), nil
 }
 
-// recordedProviderBundle returns cause unless the state names a bundle that is on this machine.
-func recordedProviderBundle(ctx context.Context, stateCache state.Cache, clusterConfig string, globalOptions *options.GlobalOptions, cause error) (string, error) {
+// recordedProviderBundle prefers the pinned bundle; only a retry without a pin may use local candi.
+func recordedProviderBundle(ctx context.Context, stateCache state.Cache, clusterConfig string, globalOptions *options.GlobalOptions, cause error) (config.ValidateOption, error) {
 	recorded, err := stateCache.InCache(ctx, providerBundleDigestCacheKey)
 	if err != nil {
-		return "", errors.Join(cause, fmt.Errorf("check provider bundle digest in state cache: %w", err))
+		return nil, errors.Join(cause, fmt.Errorf("check provider bundle digest in state cache: %w", err))
 	}
 	if !recorded {
-		return "", cause
+		if errors.Is(cause, config.ErrLocalProviderBundleAvailable) {
+			dhlog.FromContext(ctx).WarnContext(ctx, fmt.Sprintf("Provider bundle lookup failed: %v. Using local candi for destroy.", cause))
+
+			return config.ValidateOptionProviderBundleDir(""), nil
+		}
+
+		return nil, cause
 	}
 
 	digest, err := stateCache.Load(ctx, providerBundleDigestCacheKey)
 	if err != nil {
-		return "", errors.Join(cause, fmt.Errorf("load provider bundle digest from state cache: %w", err))
+		return nil, errors.Join(cause, fmt.Errorf("load provider bundle digest from state cache: %w", err))
 	}
 
 	bundleDir, err := config.UseUnpackedProviderBundle(ctx, clusterConfig, string(digest), globalOptions)
 	if err != nil {
-		return "", errors.Join(cause, fmt.Errorf("use provider bundle recorded in state cache: %w", err))
+		return nil, errors.Join(cause, fmt.Errorf("use provider bundle recorded in state cache: %w", err))
 	}
 
 	dhlog.FromContext(ctx).WarnContext(ctx, fmt.Sprintf(
 		"Provider bundle update failed: %v. Using the bundle recorded in the state at %s.", cause, bundleDir,
 	))
 
-	return bundleDir, nil
+	return config.ValidateOptionProviderBundleDir(bundleDir), nil
 }
 
 func cachedClusterSettingsModuleConfigs(ctx context.Context, stateCache state.Cache) ([]*config.ModuleConfig, bool, error) {

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -27,9 +28,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	"github.com/deckhouse/node-controller/internal/bootstrap"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	"github.com/deckhouse/node-controller/internal/common"
 	"github.com/deckhouse/node-controller/internal/controller/nodegroup/bashiblecontext"
 	"github.com/deckhouse/node-controller/internal/testenv"
@@ -212,6 +215,154 @@ var _ = Describe("MCM machine-class userData freshness", func() {
 		// 01-bootstrap-prerequisites.sh.tpl:37, so a stale render cannot show it.
 		Eventually(userData(key), testenv.EventuallyTimeout, testenv.EventuallyPoll).
 			Should(ContainSubstring(digest), "a release's digests must reach the machine-class userData")
+	})
+
+	It("renders provider templates and bootstrap networks without legacy Secrets", func() {
+		name := "custom"
+		namespace := "d8-cloud-provider-" + name
+		annotations := map[string]string{v1alpha1.AnnotationReleaseRevision: "release-a"}
+		marker := "# custom-bootstrap-networks"
+
+		Expect(k8sClient.Create(suiteCtx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})).To(Succeed())
+
+		bakedTemplates := &corev1.ConfigMap{}
+		Expect(k8sClient.Get(suiteCtx, templatesKey, bakedTemplates)).To(Succeed())
+		bakedTemplates.Data["bootstrap-networks-custom.sh.tpl"] = "# baked-custom-bootstrap-networks"
+		Expect(k8sClient.Update(suiteCtx, bakedTemplates)).To(Succeed())
+		DeferCleanup(func() {
+			current := &corev1.ConfigMap{}
+			Expect(k8sClient.Get(suiteCtx, templatesKey, current)).To(Succeed())
+			delete(current.Data, "bootstrap-networks-custom.sh.tpl")
+			Expect(k8sClient.Update(suiteCtx, current)).To(Succeed())
+		})
+		parameters := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: "d8-cloud-provider-" + name + "-parameters", Annotations: annotations,
+		}, Data: map[string][]byte{
+			v1alpha1.SecretKeyParametersYAML: []byte("image: provider-image\ncredential: test-value\n"),
+			v1alpha1.SecretKeyZonesYAML:      []byte("- zone-a\n"),
+			v1alpha1.SecretKeyRegion:         []byte("region-a"),
+		}}
+		templates := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: "d8-cloud-provider-" + name + "-mcm", Annotations: annotations,
+		}, Data: map[string][]byte{
+			"machine-class.yaml": []byte(`apiVersion: machine.sapcloud.io/v1alpha1
+kind: YandexMachineClass
+metadata:
+  name: {{ .nodeGroup.name }}-{{ printf "%v%v" .Values.global.discovery.clusterUUID .zoneName | sha256sum | trunc 8 }}
+  namespace: d8-cloud-instance-manager
+  annotations:
+    test.deckhouse.io/provider-image: {{ .provider.image }}
+spec:
+  zoneID: {{ .zoneName }}
+  secretRef:
+    name: {{ .nodeGroup.name }}-{{ printf "%v%v" .Values.global.discovery.clusterUUID .zoneName | sha256sum | trunc 8 }}
+    namespace: d8-cloud-instance-manager
+`),
+			"machine-class.checksum":                     []byte("{{ .provider.image }}"),
+			"config-for-machine-controller-manager.yaml": []byte("folderID: {{ .provider.credential | b64enc }}"),
+		}}
+
+		bashible := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: "d8-cloud-provider-" + name + "-bashible", Annotations: annotations,
+		}, Data: map[string][]byte{
+			v1alpha1.SecretKeyBootstrapNetworks: []byte(marker),
+		}}
+
+		Expect(k8sClient.Create(suiteCtx, parameters)).To(Succeed())
+		Expect(k8sClient.Create(suiteCtx, templates)).To(Succeed())
+		Expect(k8sClient.Create(suiteCtx, bashible)).To(Succeed())
+
+		provider := &v1alpha1.InfraProvider{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "deckhouse.io/v1alpha1", Kind: "InfraProvider"},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: annotations},
+			Spec: v1alpha1.InfraProviderSpec{Machines: v1alpha1.MachinesSpec{
+				InstanceClass: v1alpha1.InstanceClassSpec{APIVersion: "deckhouse.io/v1alpha1", Kind: "DVPInstanceClass"},
+				Bashible: &v1alpha1.BashibleSpec{SecretRef: &v1alpha1.SecretReference{
+					Namespace: namespace, Name: bashible.Name,
+				}},
+				Engines: v1alpha1.EnginesSpec{MCM: &v1alpha1.MCMEngineSpec{MachineClass: v1alpha1.MachineClassSpec{
+					APIVersion: "machine.sapcloud.io/v1alpha1", Kind: "YandexMachineClass",
+				}}},
+			}},
+		}
+		Expect(k8sClient.Create(suiteCtx, provider)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(suiteCtx, provider) })
+
+		snapshot, err := cloudprovider.LoadValidatedSnapshot(suiteCtx, provider,
+			cloudprovider.SecretReader{Reader: k8sClient}, k8sClient)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snapshot.CommonError).NotTo(HaveOccurred())
+		acceptedPatch := &v1alpha1.InfraProvider{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "deckhouse.io/v1alpha1", Kind: "InfraProvider"},
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Status: v1alpha1.InfraProviderStatus{
+				ObservedGeneration: provider.Generation, ObservedDependenciesDigest: snapshot.Dependencies,
+				ObservedEngineDigests: v1alpha1.EngineDigests{MCM: snapshot.Engines[cloudprovider.EngineMCM].Digest},
+				Conditions: []metav1.Condition{
+					{Type: v1alpha1.ConditionAccepted, Status: metav1.ConditionTrue, ObservedGeneration: provider.Generation,
+						LastTransitionTime: metav1.Now(), Reason: "ProviderValidated", Message: "valid"},
+					{Type: v1alpha1.ConditionMCMAccepted, Status: metav1.ConditionTrue, ObservedGeneration: provider.Generation,
+						LastTransitionTime: metav1.Now(), Reason: "EngineValidated", Message: "valid"},
+				},
+			},
+		}
+		Expect(k8sClient.Status().Patch(suiteCtx, acceptedPatch, client.Apply, client.FieldOwner("node-controller"))).To(Succeed())
+		readyPatch := &v1alpha1.InfraProvider{
+			TypeMeta:   metav1.TypeMeta{APIVersion: "deckhouse.io/v1alpha1", Kind: "InfraProvider"},
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Status: v1alpha1.InfraProviderStatus{
+				ObservedParametersRV: parameters.ResourceVersion,
+				Conditions: []metav1.Condition{{Type: v1alpha1.ConditionReady, Status: metav1.ConditionTrue,
+					ObservedGeneration: provider.Generation, LastTransitionTime: metav1.Now(), Reason: "ProviderHealthy", Message: "healthy"}},
+			},
+		}
+		Expect(k8sClient.Status().Patch(suiteCtx, readyPatch, client.Apply, client.FieldOwner("infra-provider-"+name))).To(Succeed())
+
+		key := createMCMNodeGroup(name)
+		secret := &corev1.Secret{}
+		Expect(k8sClient.Get(suiteCtx, key, secret)).To(Succeed())
+		Expect(secret.Data["folderID"]).To(Equal([]byte("test-value")))
+		Expect(string(secret.Data["userData"])).To(ContainSubstring(marker))
+		Expect(string(secret.Data["userData"])).NotTo(ContainSubstring("# baked-custom-bootstrap-networks"))
+
+		By("re-rendering bootstrap networks on a provider release revision update")
+
+		updatedMarker := marker + "-updated"
+		bashible.Data[v1alpha1.SecretKeyBootstrapNetworks] = []byte(updatedMarker)
+		bashible.Annotations[v1alpha1.AnnotationReleaseRevision] = "release-b"
+		Expect(k8sClient.Update(suiteCtx, bashible)).To(Succeed())
+
+		parameters.Annotations[v1alpha1.AnnotationReleaseRevision] = "release-b"
+		Expect(k8sClient.Update(suiteCtx, parameters)).To(Succeed())
+
+		templates.Annotations[v1alpha1.AnnotationReleaseRevision] = "release-b"
+		Expect(k8sClient.Update(suiteCtx, templates)).To(Succeed())
+		Expect(k8sClient.Get(suiteCtx, types.NamespacedName{Name: name}, provider)).To(Succeed())
+		updatedSnapshot, err := cloudprovider.LoadValidatedSnapshot(suiteCtx, provider,
+			cloudprovider.SecretReader{Reader: k8sClient}, k8sClient)
+		Expect(err).NotTo(HaveOccurred())
+
+		provider.Status.ObservedDependenciesDigest = updatedSnapshot.Dependencies
+		provider.Status.ObservedEngineDigests.MCM = updatedSnapshot.Engines[cloudprovider.EngineMCM].Digest
+		provider.Status.ObservedParametersRV = parameters.ResourceVersion
+		Expect(k8sClient.Status().Update(suiteCtx, provider)).To(Succeed())
+		provider.Annotations[v1alpha1.AnnotationReleaseRevision] = "release-b"
+		Expect(k8sClient.Update(suiteCtx, provider)).To(Succeed())
+
+		Eventually(userData(key), testenv.EventuallyTimeout, testenv.EventuallyPoll).
+			Should(ContainSubstring(updatedMarker))
+
+		machineClass := newUnstructured("machine.sapcloud.io", "v1alpha1", "YandexMachineClass")
+		Expect(k8sClient.Get(suiteCtx, key, machineClass)).To(Succeed())
+		Expect(machineClass.GetAnnotations()).To(HaveKeyWithValue("test.deckhouse.io/provider-image", "provider-image"))
+
+		deployment := newUnstructured("machine.sapcloud.io", "v1alpha1", "MachineDeployment")
+		Expect(k8sClient.Get(suiteCtx, key, deployment)).To(Succeed())
+		checksum, found, err := unstructured.NestedString(deployment.Object,
+			"spec", "template", "metadata", "annotations", "checksum/machine-class")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		Expect(checksum).To(Equal("provider-image"))
 	})
 
 	// kube-controller-manager fills this token moments after helm creates the empty Secret. The

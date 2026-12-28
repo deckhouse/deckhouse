@@ -1,0 +1,489 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: infraproviders.deckhouse.io
+  labels:
+    heritage: deckhouse
+    module: node-manager
+spec:
+  group: deckhouse.io
+  names:
+    kind: InfraProvider
+    listKind: InfraProviderList
+    plural: infraproviders
+    singular: infraprovider
+  scope: Cluster
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    subresources:
+      status: {}
+    additionalPrinterColumns:
+    - name: Ready
+      type: string
+      jsonPath: .status.conditions[?(@.type=="Ready")].status
+    schema:
+      openAPIV3Schema:
+        description: |
+          Defines how Deckhouse Platform configures a cluster and manages machines on an infrastructure provider.
+        type: object
+        required: [spec]
+        x-kubernetes-validations:
+        - rule: >-
+            !has(self.spec.configuration) || !has(self.spec.configuration.moduleConfig) ||
+            self.spec.configuration.moduleConfig.name == 'cloud-provider-' + self.metadata.name
+          message: moduleConfig.name must equal cloud-provider-<metadata.name>
+        properties:
+          apiVersion:
+            type: string
+          kind:
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |
+              Infrastructure provider configuration.
+            type: object
+            required: [machines]
+            properties:
+              configuration:
+                description: |
+                  Configuration sources supported by the provider.
+                type: object
+                properties:
+                  clusterConfiguration:
+                    description: |
+                      Provider-specific cluster configuration.
+                    type: object
+                    required: [kind]
+                    properties:
+                      kind:
+                        description: |
+                          Provider configuration kind, for example `YandexClusterConfiguration`.
+                        type: string
+                  moduleConfig:
+                    description: |
+                      Reference to the provider ModuleConfig.
+                    type: object
+                    required: [name]
+                    properties:
+                      name:
+                        description: |
+                          Name of the provider ModuleConfig.
+
+                          Specify `cloud-provider-<metadata.name>`, where `metadata.name` is the InfraProvider name.
+                        type: string
+              cluster:
+                description: |
+                  Provider parameters for creating and configuring a cluster.
+                type: object
+                properties:
+                  sshPublicKey:
+                    type: object
+                    properties:
+                      field:
+                        type: string
+                      section:
+                        type: string
+                        enum: [Common, Layout]
+                  nodeNetwork:
+                    type: object
+                    required: [field]
+                    properties:
+                      field:
+                        type: string
+                      section:
+                        type: string
+                        enum: [Common, Layout]
+                  additionalNetworks:
+                    type: array
+                    items:
+                      type: object
+                      required: [field]
+                      properties:
+                        field:
+                          type: string
+                        section:
+                          type: string
+                          enum: [Common, Layout]
+                  vmResources:
+                    type: array
+                    items:
+                      type: object
+                      required: [type]
+                      properties:
+                        type:
+                          type: string
+                        fieldEquals:
+                          type: object
+                          required: [path, value]
+                          properties:
+                            path:
+                              type: string
+                            value:
+                              type: string
+                  nodeCreationPolicy:
+                    type: string
+                    enum: [Parallel, Sequential]
+                  terraform:
+                    type: object
+                    required: [namespace, type, versions]
+                    properties:
+                      tool:
+                        type: string
+                        enum: [terraform, opentofu]
+                      namespace:
+                        type: string
+                      type:
+                        type: string
+                      sourceBinaryName:
+                        type: string
+                      binaryName:
+                        type: string
+                      versions:
+                        type: array
+                        items:
+                          type: object
+                          required: [version]
+                          properties:
+                            version:
+                              type: string
+                            match:
+                              type: object
+                              required: [field]
+                              properties:
+                                field:
+                                  type: string
+                                section:
+                                  type: string
+                                  enum: [Common, Layout]
+                                equalsString:
+                                  type: string
+                                equalsBool:
+                                  type: boolean
+                                equalsInt:
+                                  type: integer
+                                  format: int64
+                              oneOf:
+                              - required: [equalsString]
+                              - required: [equalsBool]
+                              - required: [equalsInt]
+                  cni:
+                    type: object
+                    properties:
+                      module:
+                        type: string
+                      settings:
+                        type: object
+                        x-kubernetes-preserve-unknown-fields: true
+                      overrides:
+                        type: array
+                        items:
+                          type: object
+                          required: [match, settings]
+                          properties:
+                            match:
+                              type: object
+                              required: [field]
+                              properties:
+                                field:
+                                  type: string
+                                section:
+                                  type: string
+                                  enum: [Common, Layout]
+                                equalsString:
+                                  type: string
+                                equalsBool:
+                                  type: boolean
+                                equalsInt:
+                                  type: integer
+                                  format: int64
+                              oneOf:
+                              - required: [equalsString]
+                              - required: [equalsBool]
+                              - required: [equalsInt]
+                            settings:
+                              type: object
+                              x-kubernetes-preserve-unknown-fields: true
+              machines:
+                description: |
+                  References to provider parameters, bashible templates, InstanceClass, and machine management engine templates.
+                type: object
+                required: [instanceClass]
+                properties:
+                  parametersRef:
+                    description: |
+                      Reference to the Secret containing provider parameters.
+                    type: object
+                    properties:
+                      namespace:
+                        type: string
+                      name:
+                        type: string
+                  bashible:
+                    description: |
+                      Reference to a Secret in the provider's trusted namespace containing bashible steps and `bootstrap-networks.sh.tpl`.
+                    type: object
+                    properties:
+                      secretRef:
+                        description: |
+                          Reference to the provider Secret containing bashible templates.
+                        type: object
+                        properties:
+                          namespace:
+                            type: string
+                          name:
+                            type: string
+                  instanceClass:
+                    description: |
+                      Provider InstanceClass resource descriptor and capacity field mappings.
+                    type: object
+                    required: [kind]
+                    properties:
+                      apiVersion:
+                        type: string
+                      kind:
+                        type: string
+                      capacity:
+                        type: object
+                        properties:
+                          instanceType:
+                            type: object
+                            required: [field]
+                            properties:
+                              field:
+                                type: string
+                              unit:
+                                type: string
+                              default:
+                                type: string
+                          cpu:
+                            type: object
+                            required: [field]
+                            properties:
+                              field:
+                                type: string
+                              unit:
+                                type: string
+                              default:
+                                type: string
+                          memory:
+                            type: object
+                            required: [field]
+                            properties:
+                              field:
+                                type: string
+                              unit:
+                                type: string
+                              default:
+                                type: string
+                          rootDisk:
+                            type: object
+                            required: [field]
+                            properties:
+                              field:
+                                type: string
+                              unit:
+                                type: string
+                              default:
+                                type: string
+                  engines:
+                    type: object
+                    properties:
+                      capi:
+                        type: object
+                        required: [infrastructureCluster, machineTemplate]
+                        properties:
+                          infrastructureCluster:
+                            type: object
+                            required: [apiVersion, kind]
+                            properties:
+                              apiVersion:
+                                type: string
+                              kind:
+                                type: string
+                              template:
+                                type: object
+                                required: [secretRef]
+                                properties:
+                                  secretRef:
+                                    type: object
+                                    properties:
+                                      namespace:
+                                        type: string
+                                      name:
+                                        type: string
+                                      key:
+                                        type: string
+                              credentials:
+                                type: object
+                                required: [template]
+                                properties:
+                                  template:
+                                    type: object
+                                    required: [secretRef]
+                                    properties:
+                                      secretRef:
+                                        type: object
+                                        required: [key]
+                                        properties:
+                                          namespace:
+                                            type: string
+                                          name:
+                                            type: string
+                                          key:
+                                            type: string
+                          machineTemplate:
+                            type: object
+                            required: [apiVersion, kind]
+                            properties:
+                              apiVersion:
+                                type: string
+                              kind:
+                                type: string
+                              template:
+                                type: object
+                                required: [secretRef]
+                                properties:
+                                  secretRef:
+                                    type: object
+                                    properties:
+                                      namespace:
+                                        type: string
+                                      name:
+                                        type: string
+                                      key:
+                                        type: string
+                      mcm:
+                        type: object
+                        required: [machineClass]
+                        properties:
+                          machineClass:
+                            type: object
+                            required: [kind]
+                            properties:
+                              apiVersion:
+                                type: string
+                              kind:
+                                type: string
+                              template:
+                                type: object
+                                required: [secretRef]
+                                properties:
+                                  secretRef:
+                                    type: object
+                                    properties:
+                                      namespace:
+                                        type: string
+                                      name:
+                                        type: string
+                                      key:
+                                        type: string
+                              checksumTemplate:
+                                type: object
+                                required: [secretRef]
+                                properties:
+                                  secretRef:
+                                    type: object
+                                    properties:
+                                      namespace:
+                                        type: string
+                                      name:
+                                        type: string
+                                      key:
+                                        type: string
+                              credentials:
+                                type: object
+                                required: [template]
+                                properties:
+                                  template:
+                                    type: object
+                                    required: [secretRef]
+                                    properties:
+                                      secretRef:
+                                        type: object
+                                        properties:
+                                          namespace:
+                                            type: string
+                                          name:
+                                            type: string
+                                          key:
+                                            type: string
+              params:
+                description: |
+                  Additional provider parameters.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+          status:
+            description: |
+              Observed state of the infrastructure provider.
+            type: object
+            properties:
+              observedGeneration:
+                description: |
+                  Generation of the InfraProvider last processed by the controller.
+                type: integer
+                format: int64
+              observedDependenciesDigest:
+                description: |
+                  Digest of the provider parameters and machine management dependencies observed by the controller.
+                type: string
+              observedEngineDigests:
+                description: |
+                  Digests of the Secrets used by each machine management system.
+                type: object
+                properties:
+                  capi:
+                    description: |
+                      Digest of the Secrets used by Cluster API (CAPI).
+                    type: string
+                  mcm:
+                    description: |
+                      Digest of the Secrets used by Machine Controller Manager (MCM).
+                    type: string
+              observedParametersRV:
+                description: |
+                  Value of `metadata.resourceVersion` of the provider parameters Secret observed when updating `Ready`.
+                type: string
+              conditions:
+                description: |
+                  Provider readiness and configuration validation results.
+
+                  `Ready=True` means the provider has published its parameters Secret.
+                  `Accepted=True` means the common configuration and at least one machine management system passed validation.
+                  `CAPIAccepted` and `MCMAccepted` show the validation results for Cluster API and Machine Controller Manager, respectively.
+                type: array
+                x-kubernetes-list-type: map
+                x-kubernetes-list-map-keys: [type]
+                items:
+                  type: object
+                  required: [type, status, observedGeneration, lastTransitionTime, reason, message]
+                  properties:
+                    type:
+                      description: |
+                        Condition type.
+                      type: string
+                    status:
+                      description: |
+                        Current value of the condition.
+                      type: string
+                      enum: ["True", "False", "Unknown"]
+                    observedGeneration:
+                      description: |
+                        Generation of the InfraProvider to which the condition applies.
+                      type: integer
+                      format: int64
+                    lastTransitionTime:
+                      description: |
+                        Time of the last transition of the condition.
+                      type: string
+                      format: date-time
+                    reason:
+                      description: |
+                        Code identifying the reason for the current condition value.
+                      type: string
+                    message:
+                      description: |
+                        Explanation of the current condition value.
+                      type: string

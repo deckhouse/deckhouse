@@ -43,6 +43,7 @@ func (s *Service) ConfigExtender(
 		config.DummyValidatorProvider(),
 		nil,
 		config.ValidateOptionCommanderMode(true),
+		config.ValidateOptionDeferProviderValidation(true),
 	)
 	if err != nil {
 		return &pb.ConfigExtenderResponse{Err: err.Error()}, nil

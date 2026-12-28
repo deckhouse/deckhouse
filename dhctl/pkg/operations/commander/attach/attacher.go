@@ -19,13 +19,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	libcon "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-connection/pkg"
 	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	"github.com/google/uuid"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/utils/ptr"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
@@ -457,65 +458,65 @@ func checkCommanderModeParams(scanResult *ScanResult) *commander.CommanderModePa
 // has no provider cluster configuration: the key lives in the cloud-provider module settings, and an
 // absent key is not an error there (Commander treats the key as optional).
 func sshPublicKeyFromMetaConfig(metaConfig *config.MetaConfig) (string, error) {
-	if metaConfig.HasLegacyProviderConfig() {
-		return extractSSHPublicKey(metaConfig.ProviderName, metaConfig.ProviderClusterConfig)
+	field := v1alpha1.FieldSpec{Field: sshPublicKeyFieldName(metaConfig.ProviderName)}
+	if metaConfig.InfraProvider != nil && metaConfig.InfraProvider.Spec.Cluster != nil && metaConfig.InfraProvider.Spec.Cluster.SSHPublicKey != nil {
+		field = *metaConfig.InfraProvider.Spec.Cluster.SSHPublicKey
 	}
 
-	return sshPublicKeyFromModuleSettings(metaConfig.ProviderName, metaConfig.CloudProviderVars), nil
+	value, found, err := config.ProviderFieldValue(metaConfig, field)
+	if err != nil {
+		return "", err
+	}
+
+	if !found {
+		if metaConfig.HasLegacyProviderConfig() {
+			return "", fmt.Errorf("%s not found in cloud provider config", field.Field)
+		}
+
+		return "", nil
+	}
+
+	key, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("unable to unmarshal %s: value is not a string", field.Field)
+	}
+
+	return key, nil
 }
 
 func sshPublicKeyFieldName(providerName string) string {
-	if providerName == "GCP" {
+	if strings.EqualFold(providerName, "gcp") {
 		return "sshKey"
 	}
 
 	return "sshPublicKey"
 }
 
-func extractSSHPublicKey(providerName string, providerConfig map[string]json.RawMessage) (string, error) {
-	key := sshPublicKeyFieldName(providerName)
-
-	sshKeyJSON, ok := providerConfig[key]
-	if !ok {
-		return "", fmt.Errorf("%s not found in cloud provider config", key)
-	}
-
-	var sshKey string
-	err := json.Unmarshal(sshKeyJSON, &sshKey)
-	if err != nil {
-		return "", fmt.Errorf("unable to unmarshal %s: %w", key, err)
-	}
-
-	return sshKey, nil
-}
-
-// sshPublicKeyFromModuleSettings reads the key from the cloud-provider ModuleConfig that
-// config.MetaConfig stores whole in CloudProviderVars.Settings (spec.settings.nodes.parameters.<key>).
-// It returns an empty string when the settings or the key are absent.
-func sshPublicKeyFromModuleSettings(providerName string, vars *config.CloudProviderVars) string {
-	if vars == nil {
-		return ""
-	}
-
-	// A missing or non-string key reads as absent: the key is optional.
-	key, _, _ := unstructured.NestedString(vars.Settings, "spec", "settings", "nodes", "parameters", sshPublicKeyFieldName(providerName))
-
-	return key
-}
-
-// dropLeftoverLegacyProviderConfig makes the metaConfig of a cluster migrated to the new provider
-// format say so. The migration leaves the legacy provider configuration Secret in the cluster, and
-// the parse of the cluster reads it next to the provider ModuleConfig; the scan would then return
-// that stale document as the provider configuration of the cluster and no resources, and Commander
-// would attach a cluster that runs on resources as a legacy one.
-//
-// A cluster counts as migrated when its provider ModuleConfig carries the node settings of the new
-// model and the module no longer reports a migration in progress. A ModuleConfig that only switches
-// the module on (a legacy cluster has one) carries no settings, and while the migration is in
-// progress the legacy document is still the source of the configuration: both keep the legacy
-// document.
+// dropLeftoverLegacyProviderConfig removes a stale PCC when configSource or the
+// legacy migration markers select the resource-based provider configuration.
+// Without those signals the PCC remains the source of truth.
 func dropLeftoverLegacyProviderConfig(ctx context.Context, kubeClient *client.KubernetesClient, metaConfig *config.MetaConfig) error {
-	if metaConfig.ClusterType != config.CloudClusterType || !metaConfig.HasLegacyProviderConfig() || !metaConfig.HasProviderNodeSettings() {
+	if metaConfig.ClusterType != config.CloudClusterType || !metaConfig.HasLegacyProviderConfig() {
+		return nil
+	}
+
+	if metaConfig.InfraProvider != nil {
+		source, err := config.ResolveConfigSource(ctx, kubeClient, metaConfig.InfraProvider)
+		if err != nil {
+			return err
+		}
+
+		switch source {
+		case config.ConfigSourceModuleConfig:
+			metaConfig.ProviderClusterConfig = nil
+
+			return nil
+		case config.ConfigSourceClusterConfiguration:
+			return nil
+		}
+	}
+
+	if !metaConfig.HasProviderNodeSettings() {
 		return nil
 	}
 

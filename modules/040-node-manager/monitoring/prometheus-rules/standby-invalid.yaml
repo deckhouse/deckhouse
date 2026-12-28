@@ -26,3 +26,18 @@
 
           The CRD rejects a negative number on write, but a NodeGroup written before the check was added
           keeps the value until it is fixed.
+    - alert: NodeGroupStandbyProviderZonesInvalid
+      expr: |
+        max by (node_group) (d8_node_manager_standby_provider_zones_invalid) > 0
+      for: 5m
+      labels:
+        tier: cluster
+        severity_level: "5"
+      annotations:
+        plk_markup_format: markdown
+        plk_protocol_version: "1"
+        summary: Cannot resolve standby provider zones for NodeGroup {{ $labels.node_group }}.
+        description: |
+          NodeGroup `{{ $labels.node_group }}` has no explicit `spec.cloudInstances.zones`.
+          The `discover_standby_ng` hook could not resolve valid `zones.yaml` from the active InfraProvider's parameters Secret.
+          Check the active InfraProvider's `parametersRef` and the `zones.yaml` key in the referenced Secret.

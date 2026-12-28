@@ -17,6 +17,7 @@ package infrastructureprovider
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	yamlvalidation "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/yaml/validation"
@@ -24,6 +25,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/deckhouse/deckhouse/dhctl/pkg/config"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructureprovider/providerdir"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/util/input"
 )
 
@@ -64,7 +66,7 @@ func (v *InstanceClassValidator) InstanceClasses() ([]unstructured.Unstructured,
 			return nil, fmt.Errorf("parse resources document %d index: %w", i, err)
 		}
 
-		if index.Group() != instanceClassAPIGroup || !instanceClassKindRegexp.MatchString(index.Kind) {
+		if !v.isInstanceClass(index.Group(), index.Kind) {
 			continue
 		}
 
@@ -76,6 +78,19 @@ func (v *InstanceClassValidator) InstanceClasses() ([]unstructured.Unstructured,
 		instanceClasses = append(instanceClasses, resource)
 	}
 	return instanceClasses, nil
+}
+
+func (v *InstanceClassValidator) isInstanceClass(group, kind string) bool {
+	if v.metaConfig.InfraProvider == nil {
+		return group == instanceClassAPIGroup && instanceClassKindRegexp.MatchString(kind)
+	}
+
+	class := v.metaConfig.InfraProvider.Spec.Machines.InstanceClass
+	if kind == class.Kind {
+		return true
+	}
+
+	return group == instanceClassAPIGroup && instanceClassKindRegexp.MatchString(kind)
 }
 
 func (v *InstanceClassValidator) ProviderName() string {
@@ -92,6 +107,22 @@ func (v *InstanceClassValidator) ValidateProviderInstanceClasses() error {
 	instanceClasses, err := v.InstanceClasses()
 	if err != nil {
 		return err
+	}
+
+	if v.metaConfig.InfraProvider != nil {
+		expected := v.metaConfig.InfraProvider.Spec.Machines.InstanceClass
+		apiVersions := providerdir.InstanceClassAPIVersions(expected.APIVersion)
+
+		for _, instanceClass := range instanceClasses {
+			if instanceClass.GetKind() == expected.Kind && slices.Contains(apiVersions, instanceClass.GetAPIVersion()) {
+				continue
+			}
+
+			return fmt.Errorf("instance class %q with apiVersion %q does not match provider %q: expected kind %q with apiVersion %q",
+				instanceClass.GetKind(), instanceClass.GetAPIVersion(), providerName, expected.Kind, expected.APIVersion)
+		}
+
+		return nil
 	}
 
 	providerInstanceClassRegexp := regexp.MustCompile(fmt.Sprintf("^%sinstanceclass$", regexp.QuoteMeta(providerName)))

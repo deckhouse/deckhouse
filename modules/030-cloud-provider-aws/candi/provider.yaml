@@ -1,0 +1,40 @@
+apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: aws
+spec:
+  configuration:
+    clusterConfiguration:
+      kind: AWSClusterConfiguration
+  cluster:
+    nodeNetwork:
+      field: nodeNetworkCIDR
+    additionalNetworks:
+    - field: vpcNetworkCIDR
+    vmResources:
+    - type: aws_instance
+    terraform:
+      tool: terraform
+      namespace: hashicorp
+      type: aws
+      versions:
+      - version: 6.69.1
+    cni:
+      settings:
+        tunnelMode: VXLAN
+        masqueradeMode: BPF
+  machines:
+    bashible: {}
+    instanceClass:
+      kind: AWSInstanceClass
+      capacity:
+        instanceType:
+          field: instanceType
+        rootDisk:
+          field: diskSizeGb
+          unit: Gi
+          default: 20Gi
+    engines:
+      mcm:
+        machineClass:
+          kind: AWSMachineClass

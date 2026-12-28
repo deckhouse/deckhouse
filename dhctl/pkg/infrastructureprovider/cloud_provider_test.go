@@ -116,6 +116,15 @@ func getTestCloudProviderGetterParams(t *testing.T, testName string) CloudProvid
 	}
 }
 
+// The shared test DI pins Yandex's external bundle by default. In-tree providers must use candi
+// instead of interpreting that unrelated bundle as their own.
+func withoutTestProviderBundle(params CloudProviderGetterParams) CloudProviderGetterParams {
+	fsDIParams := *params.FSDIParams
+	fsDIParams.ProviderBundleDir = ""
+	params.FSDIParams = &fsDIParams
+	return params
+}
+
 func testCleanup(t *testing.T, testName string, params *CloudProviderGetterParams) {
 	t.Helper()
 
@@ -628,7 +637,7 @@ func TestCloudProviderWithTerraformExecutorGetting(t *testing.T) {
 
 	tests.RequireProviderEnv(t)
 
-	params := getTestCloudProviderGetterParams(t, testName)
+	params := withoutTestProviderBundle(getTestCloudProviderGetterParams(t, testName))
 	defer func() {
 		testCleanup(t, testName, &params)
 	}()
@@ -798,7 +807,7 @@ func TestCloudProviderWithTerraformOutputExecutorGetting(t *testing.T) {
 
 	tests.RequireProviderEnv(t)
 
-	params := getTestCloudProviderGetterParams(t, testName)
+	params := withoutTestProviderBundle(getTestCloudProviderGetterParams(t, testName))
 	defer func() {
 		testCleanup(t, testName, &params)
 	}()
@@ -895,7 +904,7 @@ func TestTerraformInitAndPlanWithCreatingWorkerFilesInRoot(t *testing.T) {
 
 	tests.RequireProviderEnv(t)
 
-	params := getTestCloudProviderGetterParams(t, testName)
+	params := withoutTestProviderBundle(getTestCloudProviderGetterParams(t, testName))
 	defer func() {
 		testCleanup(t, testName, &params)
 	}()
@@ -1023,7 +1032,7 @@ func prepareLocalRun(t *testing.T, logger *slog.Logger) string {
 		candiDirs = append(candiDirs, moduleDir)
 	}
 
-	downloadDir := prepareProviderBundleSettings(t)
+	downloadDir := prepareProviderBundle(t)
 
 	if len(candiDirs) == 0 {
 		return downloadDir
@@ -1069,9 +1078,9 @@ func linkProviderCandiEntry(t *testing.T, logger *slog.Logger, source, dest stri
 	})
 }
 
-// prepareProviderBundleSettings lays out the settings half of yandex's bundle, which candi lacks,
-// at the dir getTestFSDIParams hands over. Nothing is laid out when the module lacks either file.
-func prepareProviderBundleSettings(t *testing.T) string {
+// prepareProviderBundle lays out yandex's pinned bundle at the dir getTestFSDIParams hands over.
+// Nothing is laid out when the module lacks either settings file.
+func prepareProviderBundle(t *testing.T) string {
 	t.Helper()
 
 	downloadDir := t.TempDir()
@@ -1082,10 +1091,26 @@ func prepareProviderBundleSettings(t *testing.T) string {
 		return downloadDir
 	}
 
-	tm := filepath.Join(providerdir.DigestDir(downloadDir, yandex.ProviderName, yandexTestBundleDigest), "terraform-manager")
+	bundleDir := providerdir.DigestDir(downloadDir, yandex.ProviderName, yandexTestBundleDigest)
+	tm := filepath.Join(bundleDir, "terraform-manager")
 	require.NoError(t, os.MkdirAll(tm, 0o755))
 	require.NoError(t, os.Symlink(versions, filepath.Join(tm, "terraform_versions.yml")))
 	require.NoError(t, os.Symlink(planRules, filepath.Join(tm, "plan_rules.yml")))
+
+	// A pinned bundle is authoritative for modules too, so the fixture must carry the complete
+	// candi tree rather than relying on the former fallback to the installer's cloud-providers dir.
+	// Copy layouts as real files (not symlinks) so both fake layout creation and per-step
+	// versions.tf symlinks stay inside writable temp dirs even when the source repo is read-only.
+	layoutsSource := filepath.Join(moduleDir, layoutsRootDir)
+	if isDirForTest(layoutsSource) {
+		layoutsDest := filepath.Join(bundleDir, layoutsRootDir)
+		require.NoError(t, os.CopyFS(layoutsDest, os.DirFS(layoutsSource)))
+	}
+
+	modulesSource := filepath.Join(moduleDir, terraformModulesDir)
+	if isDirForTest(modulesSource) {
+		require.NoError(t, os.Symlink(modulesSource, filepath.Join(bundleDir, terraformModulesDir)))
+	}
 
 	return downloadDir
 }
@@ -1180,12 +1205,12 @@ func testPrepareFakeLayoutForApply(t *testing.T, params testPrepareFakeLayoutFor
 
 	step := string(params.step)
 
-	fakeLayoutDir := filepath.Join(
-		cloudParams.FSDIParams.CloudProviderDir,
-		params.provider.Name(),
-		layoutsRootDir,
-		params.layout,
-	)
+	candiDir := filepath.Join(cloudParams.FSDIParams.CloudProviderDir, params.provider.Name())
+	if cloudParams.FSDIParams.ProviderBundleDir != "" {
+		candiDir = providerdir.CandiRoot(cloudParams.FSDIParams.ProviderBundleDir)
+	}
+
+	fakeLayoutDir := filepath.Join(candiDir, layoutsRootDir, params.layout)
 
 	fakeStepDir := filepath.Join(fakeLayoutDir, step)
 

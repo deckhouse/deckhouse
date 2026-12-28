@@ -36,22 +36,22 @@ type planRulesFile struct {
 
 // loadPlanRules reads plan_rules.yml sitting next to the infrastructure
 // versions file. The file describes a single provider's bundle, so it has no
-// provider-key wrapper. Missing file is not an error — providers without a
-// rule fall back to VMResourceType matching.
-func loadPlanRules(infraVersionsFile string) (*vmresource.Rule, error) {
+// provider-key wrapper. found reports whether the file exists.
+func loadPlanRules(infraVersionsFile string) (*vmresource.Rule, bool, error) {
 	path := filepath.Join(filepath.Dir(infraVersionsFile), planRulesFilename)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return nil, false, nil
 		}
-		return nil, fmt.Errorf("read plan rules file %s: %w", path, err)
+
+		return nil, false, fmt.Errorf("read plan rules file %s: %w", path, err)
 	}
 
 	var file planRulesFile
 	if err := yaml.Unmarshal(data, &file); err != nil {
-		return nil, fmt.Errorf("unmarshal plan rules file %s: %w", path, err)
+		return nil, true, fmt.Errorf("unmarshal plan rules file %s: %w", path, err)
 	}
 
-	return file.VMResource, nil
+	return file.VMResource, true, nil
 }

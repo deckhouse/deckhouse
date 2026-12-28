@@ -28,3 +28,19 @@ metadata:
     )) | nindent 2 }}
 data: {{ $bashibleBootstrap.AsSecrets | nindent 2 }}
 {{- end }}
+{{- if has "deckhouse.io/v1alpha1/InfraProvider" (dig "discovery" "apiVersions" (list) .Values.global) }}
+{{- $bashibleAll := .Files.Glob (printf "%s/**" $bashbilePath) -}}
+{{- if $bashibleAll }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: d8-cloud-provider-aws-bashible
+  namespace: d8-cloud-provider-aws
+  annotations:
+    infra-provider.deckhouse.io/release-revision: {{ .Release.Revision | quote }}
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+type: Opaque
+data: {{ $bashibleAll.AsSecrets | nindent 2 }}
+{{- end }}
+{{- end }}

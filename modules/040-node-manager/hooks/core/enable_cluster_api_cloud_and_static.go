@@ -41,6 +41,7 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 		},
 	},
 	Kubernetes: []go_hook.KubernetesConfig{
+		infraProviderBinding(),
 		{
 			Name:       "node_group",
 			ApiVersion: "deckhouse.io/v1",
@@ -126,8 +127,19 @@ func handleClusterAPIDeploymentRequired(_ context.Context, input *go_hook.HookIn
 
 	input.Logger.Info("hasStaticInstancesField", "value", hasStaticInstancesField)
 
+	provider, err := readInfraProvider(input)
+	if err != nil {
+		return err
+	}
 	capiClusterName := input.Values.Get("nodeManager.internal.cloudProvider.capiClusterName").String()
 	hasCapiProvider := capiClusterName != ""
+
+	switch infraProviderState(provider) {
+	case infraProviderActive:
+		hasCapiProvider = provider.Spec.Machines.Engines.CAPI != nil
+	case infraProviderUnknown, infraProviderRejected:
+		hasCapiProvider = false
+	}
 
 	input.Logger.Info("capiClusterName discovered", "capiClusterName", capiClusterName, "hasCapiProvider", hasCapiProvider)
 

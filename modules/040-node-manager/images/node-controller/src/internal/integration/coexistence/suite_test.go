@@ -17,6 +17,8 @@ limitations under the License.
 package coexistence_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -25,10 +27,12 @@ import (
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	providercrd "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/crd"
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	v1alpha1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha1"
 	v1alpha2 "github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha2"
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	_ "github.com/deckhouse/node-controller/internal/controller/draining"
 	_ "github.com/deckhouse/node-controller/internal/controller/nodeconfig"
 	_ "github.com/deckhouse/node-controller/internal/controller/nodeoperation"
@@ -54,6 +58,9 @@ func TestCoexistenceControllerEnvtest(t *testing.T) {
 var _ = BeforeSuite(func() {
 	By("bootstrapping envtest with draining, nodeoperation, updateapproval and nodeconfig controllers")
 
+	infraProviderCRD := filepath.Join(GinkgoT().TempDir(), "infraprovider.yaml")
+	Expect(os.WriteFile(infraProviderCRD, providercrd.YAML(), 0o600)).To(Succeed())
+
 	var stop func()
 
 	suite, stop = testenv.StartSuite(GinkgoWriter,
@@ -62,15 +69,19 @@ var _ = BeforeSuite(func() {
 			v1alpha1.AddToScheme,
 			v1alpha2.AddToScheme,
 			internalv1alpha1.AddToScheme,
+			func(scheme *k8sruntime.Scheme) error {
+				cloudprovider.AddInfraProviderToScheme(scheme)
+				return nil
+			},
 		},
-		testenv.CRDPaths(
+		append(testenv.CRDPaths(
 			testenv.WithNodeGroupCRDFile(),
 			testenv.WithInstanceCRDFile(),
 			testenv.WithNodeManager(testenv.NodeOperationCRDFile),
 			testenv.WithNodeManager(testenv.NodeConfigCRDFile),
 			testenv.WithNodeManager(testenv.NodeExtensionRequestCRDFile),
 			testenv.WithNodeManager(testenv.NodeStaticPodRequestCRDFile),
-		)...,
+		), infraProviderCRD)...,
 	)
 	DeferCleanup(stop)
 

@@ -36,7 +36,7 @@ type mcmMachineDeploymentInput struct {
 	region           string // cloudProvider.region (only used when nodeCapacity is set)
 	checksum         string // checksum/machine-class annotation value
 	replicas         int64
-	awsSpot          bool // aws provider + instanceClass.spot → creationTimeout 5m
+	creationTimeout  string
 }
 
 func buildMCMMachineDeployment(in mcmMachineDeploymentInput) *unstructured.Unstructured {
@@ -97,8 +97,8 @@ func buildMCMMachineDeployment(in mcmMachineDeploymentInput) *unstructured.Unstr
 		"maxEvictRetries": maxEvictRetries,
 		"nodeTemplate":    nodeTemplateObj,
 	}
-	if in.awsSpot {
-		templateSpec["creationTimeout"] = "5m"
+	if in.creationTimeout != "" {
+		templateSpec["creationTimeout"] = in.creationTimeout
 	}
 
 	md := newUnstructured("machine.sapcloud.io", "v1alpha1", "MachineDeployment")

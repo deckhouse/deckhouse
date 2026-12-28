@@ -1,0 +1,49 @@
+apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: yandex
+spec:
+  configuration:
+    clusterConfiguration:
+      kind: YandexClusterConfiguration
+    moduleConfig:
+      name: cloud-provider-yandex
+  cluster:
+    nodeNetwork:
+      field: nodeNetworkCIDR
+    vmResources:
+    - type: yandex_compute_instance
+    terraform:
+      namespace: yandex-cloud
+      type: yandex
+      versions:
+      - version: 0.174.0
+    cni:
+      settings:
+        tunnelMode: VXLAN
+        masqueradeMode: BPF
+  machines:
+    bashible: {}
+    instanceClass:
+      kind: YandexInstanceClass
+      capacity:
+        cpu:
+          field: cores
+        memory:
+          field: memory
+          unit: Mi
+        rootDisk:
+          field: diskSizeGB
+          unit: Gi
+          default: 50Gi
+    engines:
+      capi:
+        infrastructureCluster:
+          apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+          kind: YandexCluster
+        machineTemplate:
+          apiVersion: infrastructure.cluster.x-k8s.io/v1alpha1
+          kind: YandexMachineTemplate
+      mcm:
+        machineClass:
+          kind: YandexMachineClass

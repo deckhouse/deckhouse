@@ -20,13 +20,18 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
+	"sync"
 	"time"
 
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
+	"fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/normalize"
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook"
 	"github.com/flant/addon-operator/pkg/module_manager/go_hook/metrics"
 	"github.com/flant/addon-operator/sdk"
 	"github.com/flant/shell-operator/pkg/kube_events_manager/types"
 	v1 "k8s.io/api/core/v1"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -35,17 +40,23 @@ import (
 	sdkobjectpatch "github.com/deckhouse/module-sdk/pkg/object-patch"
 
 	"github.com/deckhouse/deckhouse/modules/040-node-manager/hooks/internal/clusterautoscaler/standby"
+	"github.com/deckhouse/deckhouse/modules/040-node-manager/hooks/internal/providerzones"
 	ngv1 "github.com/deckhouse/deckhouse/modules/040-node-manager/hooks/internal/v1"
 	"github.com/deckhouse/deckhouse/pkg/log"
 )
 
 const (
-	standbyStatusField = "standby"
+	standbyStatusField             = "standby"
+	standbyInfraProviderSnapshot   = "infra_provider"
+	standbyProviderSecretsSnapshot = "infra_provider_parameters"
+	legacyProviderZonesPath        = "nodeManager.internal.cloudProvider.zones"
 
-	// standbyInvalidMetricName names a NodeGroup whose spec.cloudInstances.standby does not parse.
-	// The group gets no holders until the value is fixed.
+	// standbyInvalidMetricName names a NodeGroup whose spec.cloudInstances.standby is invalid.
 	standbyInvalidMetricName  = "d8_node_manager_standby_invalid"
 	standbyInvalidMetricGroup = "d8_node_manager_standby_invalid"
+
+	standbyProviderZonesInvalidMetricName  = "d8_node_manager_standby_provider_zones_invalid"
+	standbyProviderZonesInvalidMetricGroup = "d8_node_manager_standby_provider_zones_invalid"
 )
 
 type StandbyNodeGroupInfo struct {
@@ -105,6 +116,94 @@ func standbyNodeGroupFilter(obj *unstructured.Unstructured) (go_hook.FilterResul
 		OverprovisioningRate: overprovisioningRate,
 		Taints:               taints,
 	}, nil
+}
+
+type providerZones struct {
+	Namespace    string
+	Name         string
+	HasZonesYAML bool
+	ZonesYAML    []byte
+}
+
+func incumbentStandbyInfraProvider(input *go_hook.HookInput) (*v1alpha1.InfraProvider, error) {
+	providers, err := sdkobjectpatch.UnmarshalToStruct[v1alpha1.InfraProvider](input.Snapshots, standbyInfraProviderSnapshot)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unmarshal %s snapshot: %w", standbyInfraProviderSnapshot, err)
+	}
+
+	if len(providers) == 0 {
+		return nil, nil
+	}
+
+	incumbent := 0
+	for i := 1; i < len(providers); i++ {
+		if providers[i].CreationTimestamp.Before(&providers[incumbent].CreationTimestamp) ||
+			(providers[i].CreationTimestamp.Equal(&providers[incumbent].CreationTimestamp) && providers[i].Name < providers[incumbent].Name) {
+			incumbent = i
+		}
+	}
+
+	return &providers[incumbent], nil
+}
+
+func providerZonesCount(input *go_hook.HookInput) (int, error) {
+	provider, err := incumbentStandbyInfraProvider(input)
+	if err != nil {
+		return 0, err
+	}
+
+	if provider == nil || provider.Spec.Machines.ParametersRef == nil {
+		return 0, nil
+	}
+
+	condition := apimeta.FindStatusCondition(provider.Status.Conditions, v1alpha1.ConditionAccepted)
+	if condition == nil {
+		return 0, nil
+	}
+
+	accepted := condition.Status == metav1.ConditionTrue && condition.ObservedGeneration == provider.Generation
+	if !accepted && (condition.Status != metav1.ConditionFalse || condition.Reason == "ModuleDowngraded") {
+		return 0, nil
+	}
+
+	ref := provider.Spec.Machines.ParametersRef
+	if err := normalize.ValidateTrustedNamespace(provider.Name, ref.Namespace); err != nil {
+		if !accepted {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("%s: %w", v1alpha1.ReasonInvalidReference, err)
+	}
+
+	for zones, err := range sdkobjectpatch.SnapshotIter[providerZones](input.Snapshots.Get(standbyProviderSecretsSnapshot)) {
+		if err != nil {
+			return 0, fmt.Errorf("cannot iterate over 'infra_provider_parameters' snapshots: %w", err)
+		}
+
+		if zones.Namespace != ref.Namespace || zones.Name != ref.Name {
+			continue
+		}
+
+		if !zones.HasZonesYAML {
+			return 0, fmt.Errorf("InfraProvider %s parameters Secret %s/%s is missing %q", provider.Name, ref.Namespace, ref.Name, v1alpha1.SecretKeyZonesYAML)
+		}
+
+		selectedZones, err := providerzones.Decode(zones.ZonesYAML)
+		if err != nil {
+			return 0, fmt.Errorf("InfraProvider %s parameters Secret %s/%s: %w", provider.Name, ref.Namespace, ref.Name, err)
+		}
+
+		if accepted {
+			return len(selectedZones), nil
+		}
+
+		break
+	}
+
+	if !accepted && !input.Values.Exists(legacyProviderZonesPath) {
+		return 0, fmt.Errorf("InfraProvider %q is not accepted yet", provider.Name)
+	}
+
+	return 0, nil
 }
 
 func needStandby(nodeGroup *ngv1.NodeGroup) bool {
@@ -196,6 +295,36 @@ func standbyPodFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, err
 	}, nil
 }
 
+func providerZonesFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	if !strings.HasSuffix(obj.GetName(), "-parameters") ||
+		(!strings.HasPrefix(obj.GetNamespace(), "d8-cloud-provider-") && !strings.HasPrefix(obj.GetNamespace(), "d8-infra-provider-")) {
+		return nil, nil
+	}
+
+	secret := &v1.Secret{}
+	if err := sdk.FromUnstructured(obj, secret); err != nil {
+		return nil, err
+	}
+
+	raw, found := secret.Data[v1alpha1.SecretKeyZonesYAML]
+
+	return providerZones{Namespace: secret.Namespace, Name: secret.Name, HasZonesYAML: found, ZonesYAML: raw}, nil
+}
+
+func standbyInfraProviderFilter(obj *unstructured.Unstructured) (go_hook.FilterResult, error) {
+	provider := &v1alpha1.InfraProvider{}
+	if err := sdk.FromUnstructured(obj, provider); err != nil {
+		return nil, err
+	}
+
+	normalized, _, err := normalize.NormalizeForRuntime(provider)
+	if err != nil {
+		return provider, nil
+	}
+
+	return normalized, nil
+}
+
 var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 	Queue: "/modules/node-manager",
 	Schedule: []go_hook.ScheduleConfig{
@@ -207,6 +336,19 @@ var _ = sdk.RegisterFunc(&go_hook.HookConfig{
 		},
 	},
 	Kubernetes: []go_hook.KubernetesConfig{
+		{
+			Name: standbyInfraProviderSnapshot, ApiVersion: "deckhouse.io/v1alpha1", Kind: "InfraProvider",
+			FilterFunc: standbyInfraProviderFilter,
+		},
+		{
+			Name: standbyProviderSecretsSnapshot, ApiVersion: "v1", Kind: "Secret",
+			LabelSelector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{
+					"infra-provider.deckhouse.io/parameters": "true",
+				},
+			},
+			FilterFunc: providerZonesFilter,
+		},
 		{
 			Name:       "node_groups",
 			ApiVersion: "deckhouse.io/v1",
@@ -257,6 +399,7 @@ func discoverStandbyNGHandler(_ context.Context, input *go_hook.HookInput) error
 
 	// Expire on every run, so that a group whose standby was fixed or that was deleted drops out.
 	input.MetricsCollector.Expire(standbyInvalidMetricGroup)
+	input.MetricsCollector.Expire(standbyProviderZonesInvalidMetricGroup)
 
 	nodesByGroup := make(map[string][]standby.Node)
 	for node, err := range sdkobjectpatch.SnapshotIter[StandbyNodeInfo](input.Snapshots.Get("nodes")) {
@@ -284,13 +427,31 @@ func discoverStandbyNGHandler(_ context.Context, input *go_hook.HookInput) error
 		}
 	}
 
-	// NodeGroups without their own zones span every zone of the cloud provider.
-	providerZonesCount := 1
-	if zones, ok := input.Values.GetOk("nodeManager.internal.cloudProvider.zones"); ok {
-		providerZonesCount = len(zones.Array())
+	const standbyValuesPath = "nodeManager.internal.standbyNodeGroups"
+	previousStandbyByName := make(map[string]any)
+	for _, previous := range input.Values.Get(standbyValuesPath).Array() {
+		previousStandbyByName[previous.Get("name").String()] = previous.Value()
 	}
 
-	standbyNodeGroups := make([]StandbyNodeGroupForValues, 0)
+	providerZones := sync.OnceValues(func() (int, error) {
+		count, err := providerZonesCount(input)
+		if count != 0 || err != nil {
+			return count, err
+		}
+		zones, ok := input.Values.GetOk(legacyProviderZonesPath)
+		if !ok {
+			return 1, nil
+		}
+
+		legacyZones := make([]string, 0)
+		for _, zone := range zones.Array() {
+			legacyZones = append(legacyZones, zone.String())
+		}
+
+		return len(providerzones.Deduplicate(legacyZones)), nil
+	})
+
+	standbyNodeGroups := make([]any, 0)
 	for nodeGroup, err := range sdkobjectpatch.SnapshotIter[StandbyNodeGroupInfo](input.Snapshots.Get("node_groups")) {
 		if err != nil {
 			return fmt.Errorf("cannot iterate over 'node_groups' snapshot: %w", err)
@@ -300,7 +461,21 @@ func discoverStandbyNGHandler(_ context.Context, input *go_hook.HookInput) error
 		if nodeGroup.NeedStandby {
 			zonesCount := nodeGroup.ZonesCount
 			if zonesCount == 0 {
-				zonesCount = providerZonesCount
+				zonesCount, err = providerZones()
+				if err != nil {
+					input.Logger.Error("cannot resolve standby zones for nodegroup", slog.String("node_group", nodeGroup.Name), log.Err(err))
+					input.MetricsCollector.Set(
+						standbyProviderZonesInvalidMetricName,
+						1,
+						map[string]string{"node_group": nodeGroup.Name},
+						metrics.WithGroup(standbyProviderZonesInvalidMetricGroup),
+					)
+					if previous, ok := previousStandbyByName[nodeGroup.Name]; ok {
+						standbyNodeGroups = append(standbyNodeGroups, previous)
+					}
+
+					continue
+				}
 			}
 
 			result, err = standby.Compute(standby.Input{
@@ -351,6 +526,6 @@ func discoverStandbyNGHandler(_ context.Context, input *go_hook.HookInput) error
 		})
 	}
 
-	input.Values.Set("nodeManager.internal.standbyNodeGroups", standbyNodeGroups)
+	input.Values.Set(standbyValuesPath, standbyNodeGroups)
 	return nil
 }

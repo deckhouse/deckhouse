@@ -20,8 +20,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"time"
 
+	infrav1alpha1 "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -107,6 +109,8 @@ func (r *MachineDeploymentReconciler) SetupWatches(w register.Watcher) {
 	// cheap, and a cluster has one registration per provider plus its legacy copy.
 	w.Watches(&corev1.Secret{}, cloudprovider.NodeGroupHandler(r.Client),
 		builder.WithPredicates(cloudprovider.RegistrationSecretPredicate()))
+	w.Watches(&infrav1alpha1.InfraProvider{}, handler.EnqueueRequestsFromMapFunc(r.enqueueAllNodeGroups),
+		builder.WithPredicates(predicate.Funcs{UpdateFunc: cloudprovider.InfraProviderChanged}))
 	// A change to the cloud-provider secret (provider defaults, instanceClassKind, zones)
 	// can change every rendered MachineClass/MachineDeployment, so re-enqueue all NodeGroups.
 	cloudprovider.WatchInputs(w, handler.EnqueueRequestsFromMapFunc(r.enqueueAllNodeGroups))
@@ -134,13 +138,35 @@ func (r *MachineDeploymentReconciler) SetupWatches(w register.Watcher) {
 
 // ForPredicates filters NodeGroup events: the rendered MachineDeployments depend only on
 // the spec (generation) and annotations (use-mcm, manual-rollout-id) — the engine is derived
-// in Reconcile, so status writes by the status controller and finalizer patches must not
-// re-enqueue every NodeGroup. resyncInterval still bounds staleness of anything filtered.
+// in Reconcile, so status writes, finalizer patches and cleanup metadata must not re-enqueue
+// every NodeGroup. resyncInterval still bounds staleness of anything filtered.
 func (r *MachineDeploymentReconciler) ForPredicates() []predicate.Predicate {
-	return []predicate.Predicate{predicate.Or(
-		predicate.GenerationChangedPredicate{},
-		predicate.AnnotationChangedPredicate{},
-	)}
+	return []predicate.Predicate{predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+		if e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() {
+			return true
+		}
+
+		before := e.ObjectOld.GetAnnotations()
+
+		after := e.ObjectNew.GetAnnotations()
+		for key := range before {
+			if !cleanupMetadataAnnotation(key) && before[key] != after[key] {
+				return true
+			}
+		}
+
+		for key := range after {
+			if !cleanupMetadataAnnotation(key) && before[key] != after[key] {
+				return true
+			}
+		}
+
+		return false
+	}}}
+}
+
+func cleanupMetadataAnnotation(key string) bool {
+	return key == cleanupEngineAnnotation || key == cleanupTemplateGVKAnnotation || key == cleanupMachineClassKindAnnotation
 }
 
 func mdToNodeGroup(_ context.Context, obj client.Object) []reconcile.Request {
@@ -148,6 +174,7 @@ func mdToNodeGroup(_ context.Context, obj client.Object) []reconcile.Request {
 	if !ok || ng == "" {
 		return nil
 	}
+
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: ng}}}
 }
 
@@ -162,10 +189,12 @@ func (r *MachineDeploymentReconciler) enqueueAllNodeGroups(ctx context.Context, 
 	if err := r.Client.List(ctx, ngList); err != nil {
 		return nil
 	}
+
 	reqs := make([]reconcile.Request, 0, len(ngList.Items))
 	for i := range ngList.Items {
 		reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Name: ngList.Items[i].Name}})
 	}
+
 	return reqs
 }
 
@@ -177,17 +206,9 @@ func (r *MachineDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		if client.IgnoreNotFound(err) == nil {
 			return ctrl.Result{}, nil
 		}
+
 		return ctrl.Result{}, fmt.Errorf("get NodeGroup: %w", err)
 	}
-
-	// One provider read per reconcile: four call sites below used to fetch the registration Secret
-	// each. Loaded before the deletion branch, because the cleanup needs the provider too — the
-	// infrastructure templates are named by its kind, and without it they outlive the NodeGroup.
-	pCatalog, err := cloudprovider.GetCatalog(ctx, r.Client)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	registration := pCatalog.ByNodeGroup(ng)
 
 	// NodeGroup master is never held and never torn down: a deleted one is restored, and the
 	// machines of the control plane must outlive the deletion. A finalizer from an older release goes.
@@ -195,31 +216,47 @@ func (r *MachineDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		if err := r.releaseMaster(ctx, ng); err != nil {
 			return ctrl.Result{}, err
 		}
+
 		if !ng.DeletionTimestamp.IsZero() {
 			return ctrl.Result{}, nil
 		}
 	}
 
 	if !ng.DeletionTimestamp.IsZero() {
-		done, err := r.cleanupMachineDeployments(ctx, ng.Name, registration)
+		registrations, err := r.registrationForCleanup(ctx, ng)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
+
+		done, err := r.cleanupMachineDeploymentsForTargets(ctx, ng.Name, registrations)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+
 		if !done {
 			// The finalizer holds until the MCM MachineDeployments are really gone: the
 			// MachineClass carrying the cloud credentials may only be deleted after them, and
 			// once the NodeGroup disappears there is no reconcile left to do it.
 			return ctrl.Result{RequeueAfter: cleanupRetryInterval}, nil
 		}
+
 		if err := r.removeFinalizer(ctx, ng); err != nil {
 			return ctrl.Result{}, err
 		}
+
 		return ctrl.Result{}, nil
+	}
+
+	pCatalog, err := cloudprovider.GetCatalogWithSecrets(ctx, r.Client, cloudprovider.SecretReader{Reader: r.APIReader})
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	if err := r.ensureFinalizer(ctx, ng); err != nil {
 		return ctrl.Result{}, err
 	}
+
+	registration := pCatalog.ByNodeGroup(ng)
 
 	switch ng.Spec.NodeType {
 	case deckhousev1.NodeTypeCloudEphemeral:
@@ -227,6 +264,7 @@ func (r *MachineDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Re
 			logger.V(1).Info("skipping: cloud provider is not registered yet")
 			return ctrl.Result{RequeueAfter: resyncInterval}, nil
 		}
+
 		provider, err := (cloudprovider.Source{Reader: r.Client}).Load(ctx, registration)
 		if err != nil {
 			return ctrl.Result{}, err
@@ -238,10 +276,28 @@ func (r *MachineDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		// Resolved once here and handed down: the engine branch and the rendered element must
 		// agree within one pass, and the snapshot behind ResolveNodeGroup already carries it.
 		ds := &derived_status.Service{Client: r.Client}
+
 		resolved, validationErr, err := ds.ResolveNodeGroup(ctx, ng, registration)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("resolve NodeGroup %s: %w", ng.Name, err)
 		}
+
+		gateEngine := strings.ToLower(resolved.Engine)
+		if gateEngine != cloudprovider.EngineCAPI && gateEngine != cloudprovider.EngineMCM {
+			gateEngine = ""
+		}
+
+		if gateEngine != "" && !cloudprovider.NewOperationGate(registration.Snapshot, gateEngine).AllowCreateUpdate() {
+			logger.V(1).Info("provider operation gate blocks MachineDeployment create or update", "nodeGroup", ng.Name, "engine", gateEngine)
+			return ctrl.Result{RequeueAfter: resyncInterval}, nil
+		}
+
+		if gateEngine != "" && validationErr == "" && len(resolved.Zones) > 0 {
+			if err := r.persistCleanupMetadata(ctx, ng, gateEngine, registration); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+
 		switch resolved.Engine {
 		case engineCAPI:
 			if err := r.reconcileCloudMDsRendered(ctx, ng, provider, resolved, validationErr); err != nil {
@@ -269,15 +325,20 @@ func (r *MachineDeploymentReconciler) ensureFinalizer(ctx context.Context, ng *d
 	if ng.Name == common.MasterNodeGroupName {
 		return nil
 	}
+
 	if controllerutil.ContainsFinalizer(ng, mdCleanupFinalizer) {
 		return nil
 	}
+
 	updated := ng.DeepCopy()
 	controllerutil.AddFinalizer(updated, mdCleanupFinalizer)
+
 	if err := r.Client.Patch(ctx, updated, client.MergeFrom(ng)); err != nil {
 		return fmt.Errorf("add finalizer to NodeGroup %s: %w", ng.Name, err)
 	}
+
 	*ng = *updated
+
 	return nil
 }
 
@@ -287,11 +348,14 @@ func (r *MachineDeploymentReconciler) releaseMaster(ctx context.Context, ng *dec
 	if !controllerutil.ContainsFinalizer(ng, mdCleanupFinalizer) {
 		return nil
 	}
+
 	patch := client.MergeFromWithOptions(ng.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	controllerutil.RemoveFinalizer(ng, mdCleanupFinalizer)
+
 	if err := r.Client.Patch(ctx, ng, patch); err != nil {
 		return fmt.Errorf("remove finalizer from NodeGroup %s: %w", ng.Name, err)
 	}
+
 	return nil
 }
 
@@ -299,12 +363,16 @@ func (r *MachineDeploymentReconciler) removeFinalizer(ctx context.Context, ng *d
 	if !controllerutil.ContainsFinalizer(ng, mdCleanupFinalizer) {
 		return nil
 	}
+
 	updated := ng.DeepCopy()
 	controllerutil.RemoveFinalizer(updated, mdCleanupFinalizer)
+
 	if err := r.Client.Patch(ctx, updated, client.MergeFrom(ng)); err != nil {
 		return fmt.Errorf("remove finalizer from NodeGroup %s: %w", ng.Name, err)
 	}
+
 	*ng = *updated
+
 	return nil
 }
 
@@ -318,36 +386,72 @@ func (r *MachineDeploymentReconciler) cleanupMachineDeployments(
 	ngName string,
 	registration cloudprovider.Registration,
 ) (bool, error) {
+	return r.cleanupMachineDeploymentsForTargets(ctx, ngName, []cloudprovider.Registration{registration})
+}
+
+func (r *MachineDeploymentReconciler) cleanupMachineDeploymentsForTargets(
+	ctx context.Context,
+	ngName string,
+	registrations []cloudprovider.Registration,
+) (bool, error) {
 	logger := log.FromContext(ctx)
 
 	capiMDs := &unstructured.UnstructuredList{}
 	capiMDs.SetGroupVersionKind(schema.GroupVersionKind{
 		Group: "cluster.x-k8s.io", Version: "v1beta2", Kind: "MachineDeploymentList",
 	})
-	if err := r.Client.List(ctx, capiMDs,
+
+	if err := r.APIReader.List(ctx, capiMDs,
 		client.InNamespace(common.MachineNamespace),
 		client.MatchingLabels{ngcommon.MachineDeploymentNodeGroupLabel: ngName},
 	); err != nil && client.IgnoreNotFound(err) != nil {
 		return false, fmt.Errorf("list CAPI MachineDeployments for NodeGroup %s: %w", ngName, err)
 	}
+
 	for i := range capiMDs.Items {
 		md := &capiMDs.Items[i]
 		if !md.GetDeletionTimestamp().IsZero() {
 			continue
 		}
+
 		if err := r.Client.Delete(ctx, md); err != nil && !apierrors.IsNotFound(err) {
 			return false, fmt.Errorf("delete MachineDeployment %s: %w", md.GetName(), err)
 		}
+
 		logger.V(1).Info("deleted MachineDeployment for removed NodeGroup", "name", md.GetName(), "ng", ngName)
 	}
 
-	if err := r.deleteInfraMachineTemplates(ctx, ngName, registration); err != nil {
-		return false, err
+	for _, registration := range registrations {
+		if err := r.deleteInfraMachineTemplates(ctx, ngName, registration); err != nil {
+			return false, err
+		}
 	}
 
-	staleMCMs, err := r.pruneStaleMCMs(ctx, r.APIReader, ngName, registration.MachineClassKind, nil, nil)
-	if err != nil {
-		return false, err
+	staleMCMs := 0
+	hasMachineClassTarget := false
+
+	for _, registration := range registrations {
+		if registration.MachineClassKind == "" {
+			continue
+		}
+
+		hasMachineClassTarget = true
+
+		stale, err := r.pruneStaleMCMs(ctx, r.APIReader, ngName, registration.MachineClassKind, nil, nil)
+		if err != nil {
+			return false, err
+		}
+
+		staleMCMs = max(staleMCMs, stale)
+	}
+
+	if !hasMachineClassTarget {
+		stale, err := r.pruneStaleMCMs(ctx, r.APIReader, ngName, "", nil, nil)
+		if err != nil {
+			return false, err
+		}
+
+		staleMCMs = stale
 	}
 
 	// The StaticMachineTemplate is named after the NodeGroup and nothing else removes it: helm
@@ -359,9 +463,11 @@ func (r *MachineDeploymentReconciler) cleanupMachineDeployments(
 	smt := newUnstructured("infrastructure.cluster.x-k8s.io", "v1alpha1", "StaticMachineTemplate")
 	smt.SetName(ngName)
 	smt.SetNamespace(common.MachineNamespace)
+
 	if err := r.Client.Delete(ctx, smt); err != nil && !apierrors.IsNotFound(err) && !meta.IsNoMatchError(err) {
 		return false, fmt.Errorf("delete StaticMachineTemplate %s: %w", ngName, err)
 	}
+
 	logger.V(1).Info("deleted StaticMachineTemplate for removed NodeGroup", "name", ngName)
 
 	// The bootstrap template of an immutable group. Its per-machine clones and
@@ -370,6 +476,7 @@ func (r *MachineDeploymentReconciler) cleanupMachineDeployments(
 	tmpl := newUnstructured("bootstrap.deckhouse.io", "v1alpha1", "NodeBootstrapConfigTemplate")
 	tmpl.SetName(ngName)
 	tmpl.SetNamespace(common.MachineNamespace)
+
 	switch err := r.Client.Delete(ctx, tmpl); {
 	case err == nil:
 		logger.V(1).Info("deleted NodeBootstrapConfigTemplate for removed NodeGroup", "name", ngName)
@@ -380,6 +487,7 @@ func (r *MachineDeploymentReconciler) cleanupMachineDeployments(
 	if staleMCMs > 0 {
 		logger.V(1).Info("waiting for MCM MachineDeployments to go away before deleting their MachineClasses",
 			"ng", ngName, "remaining", staleMCMs)
+
 		return false, nil
 	}
 
@@ -456,9 +564,11 @@ func getMinMax(ng *deckhousev1.NodeGroup) (int32, int32) {
 		count := *ng.Spec.StaticInstances.Count
 		return count, count
 	}
+
 	if ng.Spec.CloudInstances != nil {
 		return ng.Spec.CloudInstances.MinPerZone, ng.Spec.CloudInstances.MaxPerZone
 	}
+
 	return 0, 0
 }
 
@@ -490,5 +600,6 @@ func intOrDefault(ptr *int32, def int) int {
 	if ptr != nil && *ptr != 0 {
 		return int(*ptr)
 	}
+
 	return def
 }

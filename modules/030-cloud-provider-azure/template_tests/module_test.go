@@ -35,6 +35,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/go_lib/k8sversions"
 	. "github.com/deckhouse/deckhouse/testing/helm"
+	"github.com/deckhouse/deckhouse/testing/library/object_store"
 )
 
 func Test(t *testing.T) {
@@ -468,6 +469,85 @@ flannel: %s
 			Expect(cniSecret.Field("data.cni").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte("flannel"))))
 			Expect(cniSecret.Field("data.flannel").String()).To(Equal(base64.StdEncoding.EncodeToString([]byte(`{"podNetworkMode":"host-gw"}`))))
 			Expect(cniSecret.Field("data.cilium").Exists()).To(BeFalse())
+		})
+	})
+})
+
+var _ = Describe("Module :: cloud-provider-azure :: InfraProvider dual-publish ::", func() {
+	f := SetupHelmConfig(``)
+
+	BeforeEach(func() {
+		useCurrentGlobalHelmSchemas(f)
+		f.ValuesSetFromYaml("global", globalValues)
+		f.ValuesSet("global.modulesImages", GetModulesImages())
+		f.ValuesSetFromYaml("cloudProviderAzure", moduleValues)
+	})
+
+	Context("when the core supports InfraProvider", func() {
+		BeforeEach(func() {
+			f.ValuesSet("global.discovery.apiVersions", []string{"deckhouse.io/v1alpha1/InfraProvider"})
+			f.HelmRender()
+		})
+
+		It("publishes the provider, parameters, MCM templates, and aggregated RBAC", func() {
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			provider := f.KubernetesGlobalResource("InfraProvider", "azure")
+			Expect(provider.Exists()).To(BeTrue())
+			Expect(provider.Field(`metadata.annotations.helm\.sh/resource-policy`).String()).To(Equal("keep"))
+			revision := provider.Field(`metadata.annotations.infra-provider\.deckhouse\.io/release-revision`).String()
+			Expect(revision).NotTo(BeEmpty())
+
+			parameters := f.KubernetesResource("Secret", moduleNamespace, "d8-cloud-provider-azure-parameters")
+			providerMCM := f.KubernetesResource("Secret", moduleNamespace, "d8-cloud-provider-azure-mcm")
+			for _, secret := range []object_store.KubeObject{parameters, providerMCM} {
+				Expect(secret.Exists()).To(BeTrue())
+				Expect(secret.Field(`metadata.annotations.infra-provider\.deckhouse\.io/release-revision`).String()).To(Equal(revision))
+			}
+			for _, key := range []string{`parameters\.yaml`, `zones\.yaml`, "region", "configSource", "sshPublicKey"} {
+				Expect(parameters.Field("data."+key).Exists()).To(BeTrue(), key)
+			}
+
+			legacyRegistration := f.KubernetesResource("Secret", "kube-system", "d8-node-manager-cloud-provider")
+			Expect(legacyRegistration.Field(`metadata.annotations.infra-provider\.deckhouse\.io/dual-publish`).String()).To(Equal("true"))
+			legacyParameters, err := base64.StdEncoding.DecodeString(legacyRegistration.Field("data.azure").String())
+			Expect(err).ShouldNot(HaveOccurred())
+			publishedParameters, err := base64.StdEncoding.DecodeString(parameters.Field(`data.parameters\.yaml`).String())
+			Expect(err).ShouldNot(HaveOccurred())
+			Expect(string(publishedParameters)).To(MatchYAML(string(legacyParameters)))
+			configSource, err := base64.StdEncoding.DecodeString(parameters.Field("data.configSource").String())
+			Expect(err).ShouldNot(HaveOccurred())
+			Expect(string(configSource)).To(Equal("clusterConfiguration"))
+
+			legacyMCM := f.KubernetesResource("Secret", "kube-system", "d8-cloud-provider-azure-mcm")
+			Expect(legacyMCM.Exists()).To(BeTrue())
+			Expect(providerMCM.Field(`data.machine-class\.checksum`).String()).To(Equal(legacyMCM.Field(`data.machine-class\.checksum`).String()))
+			machineClass, err := base64.StdEncoding.DecodeString(providerMCM.Field(`data.machine-class\.yaml`).String())
+			Expect(err).ShouldNot(HaveOccurred())
+			Expect(string(machineClass)).To(ContainSubstring(".provider"))
+			Expect(string(machineClass)).NotTo(ContainSubstring(".Values.nodeManager.internal.cloudProvider.azure"))
+
+			Expect(f.KubernetesResource("Role", moduleNamespace, "d8:cloud-provider-azure:node-controller").Exists()).To(BeTrue())
+			instanceClassRole := f.KubernetesGlobalResource("ClusterRole", "d8:cloud-provider-azure:infra-provider-instance-class")
+			Expect(instanceClassRole.Field(`metadata.labels.terraform-manager\.deckhouse\.io/aggregate-to-terraform-auto-converger`).String()).To(Equal("true"))
+			Expect(f.KubernetesGlobalResource("ClusterRole", "d8:cloud-provider-azure:infra-provider-node-controller").Exists()).To(BeTrue())
+			Expect(f.KubernetesGlobalResource("ClusterRole", "d8:cloud-provider-azure:infra-provider-cluster-autoscaler").Exists()).To(BeTrue())
+		})
+	})
+
+	Context("when the core does not support InfraProvider", func() {
+		BeforeEach(func() {
+			f.ValuesSet("global.discovery.apiVersions", []string{})
+			f.HelmRender()
+		})
+
+		It("keeps only the legacy publication", func() {
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+			Expect(f.KubernetesGlobalResource("InfraProvider", "azure").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Secret", moduleNamespace, "d8-cloud-provider-azure-parameters").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Secret", moduleNamespace, "d8-cloud-provider-azure-mcm").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Secret", "kube-system", "d8-cloud-provider-azure-mcm").Exists()).To(BeTrue())
+			Expect(f.KubernetesResource("Secret", "kube-system", "d8-node-manager-cloud-provider").Exists()).To(BeTrue())
 		})
 	})
 })

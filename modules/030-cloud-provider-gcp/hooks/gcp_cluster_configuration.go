@@ -27,12 +27,15 @@ import (
 	"github.com/deckhouse/deckhouse/go_lib/hooks/cluster_configuration"
 )
 
+const configSourceValuesPath = "cloudProviderGcp.internal.configSource"
+
 var _ = cluster_configuration.RegisterHook(func(input *go_hook.HookInput, metaCfg *config.MetaConfig, providerDiscoveryData *unstructured.Unstructured, secretFound bool) error {
 	if !secretFound {
 		return fmt.Errorf("kube-system/d8-provider-cluster-configuration secret not found")
 	}
 	input.Values.Set("cloudProviderGcp.internal.providerClusterConfiguration", metaCfg.ProviderClusterConfig)
 	input.Values.Set("cloudProviderGcp.internal.providerDiscoveryData", providerDiscoveryData.Object)
+	input.Values.Set(configSourceValuesPath, "clusterConfiguration")
 
 	return nil
 }, cluster_configuration.NewConfig(infrastructureprovider.MetaConfigValidatorProvider()))

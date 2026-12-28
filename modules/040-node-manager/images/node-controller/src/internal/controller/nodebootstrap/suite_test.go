@@ -17,8 +17,11 @@ limitations under the License.
 package nodebootstrap
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
+	providercrd "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/crd"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
@@ -29,6 +32,7 @@ import (
 	deckhousev1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
 	deckhousev1alpha1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha1"
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
+	"github.com/deckhouse/node-controller/internal/cloudprovider"
 	"github.com/deckhouse/node-controller/internal/testenv"
 )
 
@@ -52,6 +56,9 @@ func TestNodeBootstrapControllerEnvtest(t *testing.T) {
 
 var _ = BeforeSuite(func() {
 	By("bootstrapping envtest with the NodeGroup, NodeConfig, NodeBootstrapConfig and Machine CRDs")
+
+	infraProviderCRD := filepath.Join(GinkgoT().TempDir(), "infraprovider.yaml")
+	Expect(os.WriteFile(infraProviderCRD, providercrd.YAML(), 0o600)).To(Succeed())
 	suite, stop := testenv.StartSuite(GinkgoWriter,
 		[]func(*k8sruntime.Scheme) error{
 			deckhousev1.AddToScheme,
@@ -59,15 +66,19 @@ var _ = BeforeSuite(func() {
 			internalv1alpha1.AddToScheme,
 			bootstrapv1alpha1.AddToScheme,
 			capiv1beta2.AddToScheme,
+			func(scheme *k8sruntime.Scheme) error {
+				cloudprovider.AddInfraProviderToScheme(scheme)
+				return nil
+			},
 		},
-		testenv.CRDPaths(
+		append(testenv.CRDPaths(
 			testenv.WithNodeGroupCRDFile(),
 			testenv.WithNodeManager(testenv.NodeConfigCRDFile),
 			testenv.WithNodeManager(testenv.NodeExtensionRequestCRDFile),
 			testenv.WithNodeManager(testenv.NodeStaticPodRequestCRDFile),
 			testenv.WithNodeManager(testenv.NodeBootstrapConfigCRDFile),
 			testenv.WithMachineCRDFile(),
-		)...,
+		), infraProviderCRD)...,
 	)
 	DeferCleanup(stop)
 

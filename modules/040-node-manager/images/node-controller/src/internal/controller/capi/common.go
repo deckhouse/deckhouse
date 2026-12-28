@@ -19,6 +19,7 @@ package capi
 import (
 	"context"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -45,6 +46,7 @@ const (
 type BaseWithReader struct {
 	register.Base
 	APIReader client.Reader
+	Mapper    meta.RESTMapper
 	// Cache backs the deferred InstanceClass watches (cloudprovider.LazyInstanceClassSource): the
 	// kind and version are data in the provider registration Secret, which may appear only
 	// after this controller started.
@@ -53,7 +55,9 @@ type BaseWithReader struct {
 
 func (b *BaseWithReader) Setup(_ context.Context, mgr ctrl.Manager) error {
 	b.APIReader = mgr.GetAPIReader()
+	b.Mapper = mgr.GetRESTMapper()
 	b.Cache = mgr.GetCache()
+
 	return nil
 }
 

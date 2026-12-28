@@ -24,10 +24,14 @@ import (
 	"sync"
 	"time"
 
+	infrav1alpha1 "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-infra-provider/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -63,8 +67,9 @@ func init() {
 
 type Status struct {
 	register.Base
-	cache            cache.Cache
-	conditionService ngconditions.Service
+	cache              cache.Cache
+	watchInfraProvider bool
+	conditionService   ngconditions.Service
 
 	// sweepMu guards the two flags below and nothing else; it is never held across a sweep.
 	sweepMu    sync.Mutex
@@ -80,6 +85,12 @@ type Status struct {
 
 func (r *Status) Setup(_ context.Context, mgr ctrl.Manager) error {
 	r.cache = mgr.GetCache()
+	_, err := mgr.GetClient().IsObjectNamespaced(&infrav1alpha1.InfraProvider{})
+	if err != nil && !runtime.IsNotRegisteredError(err) && !meta.IsNoMatchError(err) && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("check InfraProvider availability: %w", err)
+	}
+
+	r.watchInfraProvider = err == nil
 	return nil
 }
 
@@ -108,6 +119,10 @@ func (r *Status) SetupWatches(w register.Watcher) {
 	// to the groups of that provider, because one pass through this Reconcile lists every Machine
 	// and MachineDeployment in the cluster.
 	w.Watches(&corev1.Secret{}, cloudprovider.NodeGroupHandler(r.Client), builder.WithPredicates(cloudprovider.RegistrationSecretPredicate()))
+	if r.watchInfraProvider {
+		w.Watches(&infrav1alpha1.InfraProvider{}, handler.EnqueueRequestsFromMapFunc(r.infraProviderToNodeGroups),
+			builder.WithPredicates(predicate.Funcs{UpdateFunc: cloudprovider.InfraProviderChanged}))
+	}
 	// status.error and the capacity checks are computed from the InstanceClass, so a class
 	// that appears, changes or is deleted must refresh the status of the NodeGroups pointing
 	// at it instead of leaving a stale error until the resync. The source is deferred: the kind
@@ -121,6 +136,23 @@ func (r *Status) SetupWatches(w register.Watcher) {
 
 func (r *Status) secretToAllNodeGroups(ctx context.Context, _ client.Object) []reconcile.Request {
 	return nodecommon.SecretToAllNodeGroups(ctx, r.Client)
+}
+
+func (r *Status) infraProviderToNodeGroups(ctx context.Context, _ client.Object) []reconcile.Request {
+	groups := &v1.NodeGroupList{}
+	if err := r.Client.List(ctx, groups); err != nil {
+		log.FromContext(ctx).Error(err, "list NodeGroups for an InfraProvider event")
+		return nil
+	}
+
+	requests := make([]reconcile.Request, 0, len(groups.Items))
+	for _, group := range groups.Items {
+		if group.Spec.NodeType == v1.NodeTypeCloudEphemeral {
+			requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Name: group.Name}})
+		}
+	}
+
+	return requests
 }
 
 func (r *Status) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

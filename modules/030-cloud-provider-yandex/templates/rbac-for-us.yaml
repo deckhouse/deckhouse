@@ -1,0 +1,118 @@
+{{- if has "deckhouse.io/v1alpha1/InfraProvider" (dig "discovery" "apiVersions" (list) .Values.global) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: d8:cloud-provider-yandex:node-controller
+  namespace: d8-cloud-provider-yandex
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames:
+  - d8-cloud-provider-yandex-parameters
+  - d8-cloud-provider-yandex-capi
+  - d8-cloud-provider-yandex-mcm
+  - d8-cloud-provider-yandex-bashible
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: d8:cloud-provider-yandex:node-controller
+  namespace: d8-cloud-provider-yandex
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: d8:cloud-provider-yandex:node-controller
+subjects:
+- kind: ServiceAccount
+  name: node-controller
+  namespace: d8-cloud-instance-manager
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: d8:cloud-provider-yandex:bashible-apiserver
+  namespace: d8-cloud-provider-yandex
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+rules:
+- apiGroups: [""]
+  resources: ["secrets"]
+  resourceNames:
+  - d8-cloud-provider-yandex-bashible
+  verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: d8:cloud-provider-yandex:bashible-apiserver
+  namespace: d8-cloud-provider-yandex
+  {{- include "helm_lib_module_labels" (list .) | nindent 2 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: d8:cloud-provider-yandex:bashible-apiserver
+subjects:
+- kind: ServiceAccount
+  name: bashible-apiserver
+  namespace: d8-cloud-instance-manager
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:cloud-provider-yandex:infra-provider-instance-class
+  {{- include "helm_lib_module_labels" (list . (dict
+    "terraform-manager.deckhouse.io/aggregate-to-terraform-auto-converger" "true"
+    "terraform-manager.deckhouse.io/aggregate-to-terraform-state-exporter" "true"
+    "node-manager.deckhouse.io/aggregate-to-node-controller" "true"
+    "node-manager.deckhouse.io/aggregate-to-cluster-autoscaler" "true"
+    )) | nindent 2 }}
+rules:
+- apiGroups: ["deckhouse.io"]
+  resources: ["yandexinstanceclasses"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:cloud-provider-yandex:infra-provider-node-controller
+  {{- include "helm_lib_module_labels" (list . (dict
+    "node-manager.deckhouse.io/aggregate-to-node-controller" "true"
+    )) | nindent 2 }}
+rules:
+- apiGroups: ["infrastructure.cluster.x-k8s.io"]
+  resources: ["yandexclusters", "yandexmachinetemplates"]
+  verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+- apiGroups: ["machine.sapcloud.io"]
+  resources: ["yandexmachineclasses"]
+  verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:cloud-provider-yandex:infra-provider-capi-controller-manager
+  {{- include "helm_lib_module_labels" (list . (dict
+    "node-manager.deckhouse.io/aggregate-to-capi-controller-manager" "true"
+    )) | nindent 2 }}
+rules:
+- apiGroups: ["infrastructure.cluster.x-k8s.io"]
+  resources: ["yandexclusters", "yandexmachines", "yandexmachinetemplates"]
+  verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: d8:cloud-provider-yandex:infra-provider-cluster-autoscaler
+  {{- include "helm_lib_module_labels" (list . (dict
+    "node-manager.deckhouse.io/aggregate-to-cluster-autoscaler-namespaced" "true"
+    )) | nindent 2 }}
+rules:
+- apiGroups: ["machine.sapcloud.io"]
+  resources: ["yandexmachineclasses"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["infrastructure.cluster.x-k8s.io"]
+  resources: ["yandexmachinetemplates"]
+  verbs: ["get", "list", "watch"]
+{{- end }}

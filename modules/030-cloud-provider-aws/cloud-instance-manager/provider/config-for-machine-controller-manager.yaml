@@ -1,0 +1,2 @@
+providerAccessKeyId: {{ .provider.providerAccessKeyId | b64enc }}
+providerSecretAccessKey: {{ .provider.providerSecretAccessKey | b64enc }}

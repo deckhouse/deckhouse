@@ -136,7 +136,7 @@ func clusterConfiguration(ctx context.Context, input *go_hook.HookInput) error {
 		var metaConfig *config.MetaConfig
 		// we use dummy validator because no provider validation is needed here from cloud providers
 		// we use only ClusterConfiguration here
-		metaConfig, err = config.ParseConfigFromData(ctx, string(configYamlBytes.Content), config.DummyValidatorProvider(), nil)
+		metaConfig, err = config.ParseConfigFromData(ctx, string(configYamlBytes.Content), config.DummyValidatorProvider(), nil, config.ValidateOptionDeferProviderValidation(true))
 		if err != nil {
 			return fmt.Errorf("parse config from data: %w", err)
 		}

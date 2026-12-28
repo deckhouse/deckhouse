@@ -217,9 +217,11 @@ func rolloutReason(changes, providerChanges []machinetemplate.Change, storedRoll
 	if len(changes) > 0 {
 		parts = append(parts, "instanceClass "+machinetemplate.FormatChanges(changes))
 	}
+
 	if len(providerChanges) > 0 {
-		parts = append(parts, "providerConfig "+machinetemplate.FormatChanges(providerChanges))
+		parts = append(parts, "providerConfig "+machinetemplate.FormatProviderChanges(providerChanges))
 	}
+
 	if storedRolloutID != rolloutID {
 		parts = append(parts, fmt.Sprintf("manualRolloutID %q → %q", storedRolloutID, rolloutID))
 	}

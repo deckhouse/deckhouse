@@ -76,8 +76,12 @@ func GetDi(ctx context.Context, params *DIParams) (*cloud.ProviderDI, error) {
 		return nil, err
 	}
 
+	settingsLoader := func(ctx context.Context, infraVersionsFile, bundleDir string) (settingsStore, error) {
+		return loadOrGetStore(ctx, infraVersionsFile, params.CloudProviderDir, bundleDir)
+	}
+
 	return &cloud.ProviderDI{
-		SettingsProvider:    newSettingsProvider(ctx, params.InfraVersionsFile, params.ProviderBundleDir, loadOrGetStore),
+		SettingsProvider:    newSettingsProvider(ctx, params.InfraVersionsFile, params.ProviderBundleDir, settingsLoader),
 		InfraUtilProvider:   newInfrastructureUtilProvider(params.BinariesDir),
 		InfraPluginProvider: newPluginsProvider(params.PluginsDir),
 		ModulesProvider:     newModulesProvider(params.CloudProviderDir, params.ProviderBundleDir),

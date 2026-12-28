@@ -66,6 +66,9 @@ type RegistryData struct {
 	Config    *image.RegistryConfig
 	DockerCfg string
 
+	// FromUpstream distinguishes an explicit upstream from the cluster's registry fallback.
+	FromUpstream bool
+
 	// ThroughStoreTunnel is set when Config is the cluster's own store reached through the SSH
 	// connection (see mirrorThroughNode). It means more than an address: the cluster names no upstream,
 	// so whatever the store does not hold, nothing this process can reach holds either. A pull that
@@ -82,7 +85,7 @@ func ResolveRegistryData(ctx context.Context, kubeCl *client.KubernetesClient, i
 		if conf, dockerCfg, found, err := registryDataFromConfigResource(ctx, kubeCl); err != nil {
 			return RegistryData{}, err
 		} else if found {
-			return RegistryData{Config: conf, DockerCfg: dockerCfg}, nil
+			return RegistryData{Config: conf, DockerCfg: dockerCfg, FromUpstream: true}, nil
 		}
 		if conf, dockerCfg, found, err := registryDataFromStore(ctx, kubeCl); err != nil {
 			return RegistryData{}, err
@@ -101,7 +104,7 @@ func ResolveRegistryData(ctx context.Context, kubeCl *client.KubernetesClient, i
 		return RegistryData{}, err
 	}
 	if found {
-		return RegistryData{Config: conf, DockerCfg: dockerCfg}, nil
+		return RegistryData{Config: conf, DockerCfg: dockerCfg, FromUpstream: true}, nil
 	}
 
 	// No upstream, which for an air-gapped cluster is not a gap in its configuration but the point of

@@ -1,0 +1,4 @@
+azureClientId: {{ .provider.clientId | b64enc }}
+azureClientSecret: {{ .provider.clientSecret | b64enc }}
+azureSubscriptionId: {{ .provider.subscriptionId | b64enc }}
+azureTenantId: {{ .provider.tenantId | b64enc }}

@@ -15,10 +15,147 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/deckhouse/deckhouse/dhctl/pkg/app/options"
 )
+
+func TestValidateCNIBootstrap_LoadsPinnedAndLocalProviderYAML(t *testing.T) {
+	const (
+		payload = `apiVersion: deckhouse.io/v1
+kind: ClusterConfiguration
+clusterType: Cloud
+cloud:
+  provider: External
+  prefix: test
+---
+apiVersion: deckhouse.io/v1
+kind: ExternalClusterConfiguration
+layout: Standard
+standard: {}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: cni-cilium
+spec:
+  enabled: true
+  version: 1
+  settings:
+    tunnelMode: VXLAN
+`
+		descriptor = `apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: external
+spec:
+  cluster:
+    cni:
+      module: cni-cilium
+      settings:
+        tunnelMode: Disabled
+  machines:
+    instanceClass:
+      kind: ExternalInstanceClass
+`
+	)
+
+	for _, source := range []string{"pinned", "local"} {
+		t.Run(source, func(t *testing.T) {
+			root := t.TempDir()
+			candiDir := filepath.Join(root, "candi")
+			providerDir := filepath.Join(candiDir, "cloud-providers", "external")
+
+			var opts []ValidateOption
+
+			if source == "pinned" {
+				providerDir = filepath.Join(root, "bundle")
+				opts = append(opts, ValidateOptionProviderBundleDir(providerDir))
+			}
+
+			require.NoError(t, os.MkdirAll(providerDir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(providerDir, "provider.yaml"), []byte(descriptor), 0o600))
+
+			store := newSchemaStore(&options.GlobalOptions{CandiDir: candiDir}, nil)
+
+			res := validateCNIBootstrap(t.Context(), payload, store, opts...)
+			require.NotNil(t, res, "validation must use the same provider.yaml recommendation as bootstrap")
+			require.Equal(t, ErrKindCNISettingsMismatch, res.Errors[0].Reason)
+		})
+	}
+}
+
+func TestValidateCNIBootstrap_ModuleConfigOnlyLayoutOverride(t *testing.T) {
+	const (
+		payload = `apiVersion: deckhouse.io/v1
+kind: ClusterConfiguration
+clusterType: Cloud
+cloud:
+  provider: External
+  prefix: test
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: cloud-provider-external
+spec:
+  enabled: true
+  version: 1
+  settings:
+    nodes:
+      parameters:
+        layout: StandardWithNoRouter
+        standardWithNoRouter:
+          networkMode: VXLAN
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: cni-cilium
+spec:
+  enabled: true
+  version: 1
+  settings:
+    tunnelMode: Disabled
+`
+		descriptor = `apiVersion: deckhouse.io/v1alpha1
+kind: InfraProvider
+metadata:
+  name: external
+spec:
+  cluster:
+    cni:
+      module: cni-cilium
+      settings:
+        tunnelMode: Disabled
+      overrides:
+      - match:
+          field: networkMode
+          section: Layout
+          equalsString: VXLAN
+        settings:
+          tunnelMode: VXLAN
+  machines:
+    instanceClass:
+      kind: ExternalInstanceClass
+`
+	)
+
+	candiDir := t.TempDir()
+	providerDir := filepath.Join(candiDir, "cloud-providers", "external")
+	require.NoError(t, os.MkdirAll(providerDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(providerDir, "provider.yaml"), []byte(descriptor), 0o600))
+
+	store := newSchemaStore(&options.GlobalOptions{CandiDir: candiDir}, nil)
+
+	res := validateCNIBootstrap(t.Context(), payload, store)
+	require.NotNil(t, res, "the cloud-provider ModuleConfig must reach the CNI analyzer")
+	require.Equal(t, ErrKindCNISettingsMismatch, res.Errors[0].Reason)
+}
 
 func TestValidateCNIBootstrap_PayloadWithoutClusterConfig_ReturnsNil(t *testing.T) {
 	// Garbage payload without ClusterConfiguration must not be CNI's concern;
@@ -133,12 +270,18 @@ spec: {version: 2, enabled: true}
 ---
 apiVersion: deckhouse.io/v1alpha1
 kind: ModuleConfig
+metadata: {name: cloud-provider-yandex}
+spec: {version: 1, enabled: true}
+---
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
 metadata: {name: cni-cilium}
 spec: {version: 1, enabled: true}
 `
 	out := filterCNIRelevantDocs(in)
 	require.Contains(t, out, "ClusterConfiguration")
 	require.Contains(t, out, "YandexClusterConfiguration")
+	require.Contains(t, out, "cloud-provider-yandex")
 	require.Contains(t, out, "cni-cilium")
 	require.NotContains(t, out, "user-authn")
 	require.NotContains(t, out, "Secret")
