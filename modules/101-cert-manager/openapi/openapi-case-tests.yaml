@@ -1,6 +1,6 @@
 positive:
   configValues:
-  # cert-manager 1.21 options
+  # cert-manager 1.22 options
   - enableACMERenewalInfo: true
     http01WaitInsteadOfSelfCheck: "30s"
     certificateRequestMaximumBackoffDuration: "6h"

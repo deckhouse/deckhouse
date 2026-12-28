@@ -1,8 +1,8 @@
 diff --git a/deploy/crds/cert-manager.io_certificates.yaml b/deploy/crds/cert-manager.io_certificates.yaml
-index 1eb46fbee..c54f8fce9 100644
+index 3519640..afdec96 100644
 --- a/deploy/crds/cert-manager.io_certificates.yaml
 +++ b/deploy/crds/cert-manager.io_certificates.yaml
-@@ -745,6 +745,10 @@ spec:
+@@ -774,6 +774,10 @@ spec:
                    type: string
                  type: array
                  x-kubernetes-list-type: atomic
@@ -14,10 +14,10 @@ index 1eb46fbee..c54f8fce9 100644
              - issuerRef
              - secretName
 diff --git a/internal/apis/certmanager/types_certificate.go b/internal/apis/certmanager/types_certificate.go
-index 44b45805c..a812e10a9 100644
+index af7809c..d663b6d 100644
 --- a/internal/apis/certmanager/types_certificate.go
 +++ b/internal/apis/certmanager/types_certificate.go
-@@ -262,6 +262,11 @@ type CertificateSpec struct {
+@@ -271,6 +271,11 @@ type CertificateSpec struct {
  	// to be written to this Certificate's target Secret.
  	AdditionalOutputFormats []CertificateAdditionalOutputFormat
  
@@ -30,10 +30,10 @@ index 44b45805c..a812e10a9 100644
  	// More Info: https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.10
  	//
 diff --git a/internal/apis/certmanager/v1/zz_generated.conversion.go b/internal/apis/certmanager/v1/zz_generated.conversion.go
-index 913e0b555..3199db9bd 100644
+index c5004a5..a268ee5 100644
 --- a/internal/apis/certmanager/v1/zz_generated.conversion.go
 +++ b/internal/apis/certmanager/v1/zz_generated.conversion.go
-@@ -1077,6 +1077,7 @@ func autoConvert_v1_CertificateSpec_To_certmanager_CertificateSpec(in *certmanag
+@@ -1029,6 +1029,7 @@ func autoConvert_v1_CertificateSpec_To_certmanager_CertificateSpec(in *certmanag
  	out.EncodeUsagesInRequest = (*bool)(unsafe.Pointer(in.EncodeUsagesInRequest))
  	out.RevisionHistoryLimit = (*int32)(unsafe.Pointer(in.RevisionHistoryLimit))
  	out.AdditionalOutputFormats = *(*[]certmanager.CertificateAdditionalOutputFormat)(unsafe.Pointer(&in.AdditionalOutputFormats))
@@ -41,7 +41,7 @@ index 913e0b555..3199db9bd 100644
  	out.NameConstraints = (*certmanager.NameConstraints)(unsafe.Pointer(in.NameConstraints))
  	return nil
  }
-@@ -1120,6 +1121,7 @@ func autoConvert_certmanager_CertificateSpec_To_v1_CertificateSpec(in *certmanag
+@@ -1072,6 +1073,7 @@ func autoConvert_certmanager_CertificateSpec_To_v1_CertificateSpec(in *certmanag
  	out.EncodeUsagesInRequest = (*bool)(unsafe.Pointer(in.EncodeUsagesInRequest))
  	out.RevisionHistoryLimit = (*int32)(unsafe.Pointer(in.RevisionHistoryLimit))
  	out.AdditionalOutputFormats = *(*[]certmanagerv1.CertificateAdditionalOutputFormat)(unsafe.Pointer(&in.AdditionalOutputFormats))
@@ -50,7 +50,7 @@ index 913e0b555..3199db9bd 100644
  	return nil
  }
 diff --git a/internal/apis/certmanager/zz_generated.deepcopy.go b/internal/apis/certmanager/zz_generated.deepcopy.go
-index 6747180aa..d5d606d8f 100644
+index 6747180..d5d606d 100644
 --- a/internal/apis/certmanager/zz_generated.deepcopy.go
 +++ b/internal/apis/certmanager/zz_generated.deepcopy.go
 @@ -610,6 +610,11 @@ func (in *CertificateSpec) DeepCopyInto(out *CertificateSpec) {
@@ -66,10 +66,10 @@ index 6747180aa..d5d606d8f 100644
  }
  
 diff --git a/internal/controller/certificates/policies/checks.go b/internal/controller/certificates/policies/checks.go
-index ffd27526d..426af90cf 100644
+index aee5ce0..dcc2aa0 100644
 --- a/internal/controller/certificates/policies/checks.go
 +++ b/internal/controller/certificates/policies/checks.go
-@@ -709,6 +709,18 @@ func SecretAdditionalOutputFormatsManagedFieldsMismatch(fieldManager string) Fun
+@@ -729,6 +729,18 @@ func SecretAdditionalOutputFormatsManagedFieldsMismatch(fieldManager string) Fun
  	}
  }
  
@@ -88,7 +88,7 @@ index ffd27526d..426af90cf 100644
  // SecretOwnerReferenceManagedFieldMismatch validates that the Secret has an
  // owner reference to the Certificate if enabled. Returns true (violation) if:
  // * the Secret doesn't have an owner reference and is expecting one
-@@ -717,6 +729,8 @@ func SecretAdditionalOutputFormatsManagedFieldsMismatch(fieldManager string) Fun
+@@ -737,6 +749,8 @@ func SecretAdditionalOutputFormatsManagedFieldsMismatch(fieldManager string) Fun
  // non re-triable error.
  func SecretOwnerReferenceManagedFieldMismatch(ownerRefEnabled bool, fieldManager string) Func {
  	return func(input Input) (string, string, bool) {
@@ -97,7 +97,7 @@ index ffd27526d..426af90cf 100644
  		var hasOwnerRefManagedField bool
  		// Determine whether the Secret has the Certificate as an owner reference
  		// which is owned by the field manager.
-@@ -743,7 +757,7 @@ func SecretOwnerReferenceManagedFieldMismatch(ownerRefEnabled bool, fieldManager
+@@ -763,7 +777,7 @@ func SecretOwnerReferenceManagedFieldMismatch(ownerRefEnabled bool, fieldManager
  		// reference being enabled.
  		if ownerRefEnabled != hasOwnerRefManagedField {
  			return SecretOwnerRefMismatch,
@@ -106,7 +106,7 @@ index ffd27526d..426af90cf 100644
  		}
  
  		return "", "", false
-@@ -755,6 +769,8 @@ func SecretOwnerReferenceManagedFieldMismatch(ownerRefEnabled bool, fieldManager
+@@ -775,6 +789,8 @@ func SecretOwnerReferenceManagedFieldMismatch(ownerRefEnabled bool, fieldManager
  // * owner reference is enabled, but the reference has an incorrect value
  func SecretOwnerReferenceMismatch(ownerRefEnabled bool) Func {
  	return func(input Input) (string, string, bool) {
@@ -115,7 +115,7 @@ index ffd27526d..426af90cf 100644
  		// If the Owner Reference is not enabled, we don't need to check the value
  		// and can exit early.
  		if !ownerRefEnabled {
-@@ -782,7 +798,7 @@ func SecretOwnerReferenceMismatch(ownerRefEnabled bool) Func {
+@@ -802,7 +818,7 @@ func SecretOwnerReferenceMismatch(ownerRefEnabled bool) Func {
  		// doesn't match the expected value, return violation.
  		if !hasOwnerRefMatchingCertificate {
  			return SecretOwnerRefMismatch,
@@ -125,10 +125,10 @@ index ffd27526d..426af90cf 100644
  
  		return "", "", false
 diff --git a/internal/controller/certificates/policies/checks_test.go b/internal/controller/certificates/policies/checks_test.go
-index 80111b30e..1563a8213 100644
+index 8202c2c..d84f497 100644
 --- a/internal/controller/certificates/policies/checks_test.go
 +++ b/internal/controller/certificates/policies/checks_test.go
-@@ -1864,6 +1864,8 @@ func Test_SecretOwnerReferenceManagedFieldMismatch(t *testing.T) {
+@@ -2033,6 +2033,8 @@ func Test_SecretOwnerReferenceManagedFieldMismatch(t *testing.T) {
  	crt := gen.Certificate("test-certificate",
  		gen.SetCertificateUID("uid-123"),
  	)
@@ -137,7 +137,7 @@ index 80111b30e..1563a8213 100644
  
  	tests := map[string]struct {
  		input           Input
-@@ -2026,6 +2028,70 @@ func Test_SecretOwnerReferenceManagedFieldMismatch(t *testing.T) {
+@@ -2171,6 +2173,70 @@ func Test_SecretOwnerReferenceManagedFieldMismatch(t *testing.T) {
  			expMessage:      "unexpected managed Secret Owner Reference field on Secret --enable-certificate-owner-ref=true",
  			expViolation:    true,
  		},
@@ -208,7 +208,7 @@ index 80111b30e..1563a8213 100644
  	}
  
  	for name, test := range tests {
-@@ -2042,6 +2108,8 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
+@@ -2187,6 +2253,8 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
  	crt := gen.Certificate("test-certificate",
  		gen.SetCertificateUID("uid-123"),
  	)
@@ -217,7 +217,7 @@ index 80111b30e..1563a8213 100644
  
  	tests := map[string]struct {
  		input           Input
-@@ -2282,6 +2350,58 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
+@@ -2403,6 +2471,58 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
  			expMessage:      "unexpected Secret Owner Reference value on Secret --enable-certificate-owner-ref=true",
  			expViolation:    true,
  		},
@@ -277,10 +277,10 @@ index 80111b30e..1563a8213 100644
  
  	for name, test := range tests {
 diff --git a/pkg/apis/certmanager/v1/types_certificate.go b/pkg/apis/certmanager/v1/types_certificate.go
-index da78aba6d..58f360a71 100644
+index ef98e36..c18549d 100644
 --- a/pkg/apis/certmanager/v1/types_certificate.go
 +++ b/pkg/apis/certmanager/v1/types_certificate.go
-@@ -321,6 +321,12 @@ type CertificateSpec struct {
+@@ -335,6 +335,12 @@ type CertificateSpec struct {
  	// +listType=atomic
  	AdditionalOutputFormats []CertificateAdditionalOutputFormat `json:"additionalOutputFormats,omitempty"`
  
@@ -294,7 +294,7 @@ index da78aba6d..58f360a71 100644
  	// More Info: https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.10
  	//
 diff --git a/pkg/apis/certmanager/v1/zz_generated.deepcopy.go b/pkg/apis/certmanager/v1/zz_generated.deepcopy.go
-index 1dac57ff6..d7874d8c7 100644
+index 1dac57f..d7874d8 100644
 --- a/pkg/apis/certmanager/v1/zz_generated.deepcopy.go
 +++ b/pkg/apis/certmanager/v1/zz_generated.deepcopy.go
 @@ -610,6 +610,11 @@ func (in *CertificateSpec) DeepCopyInto(out *CertificateSpec) {
@@ -310,10 +310,10 @@ index 1dac57ff6..d7874d8c7 100644
  }
  
 diff --git a/pkg/controller/certificates/issuing/internal/secret.go b/pkg/controller/certificates/issuing/internal/secret.go
-index dc0905ddc..c8a604da2 100644
+index 8cd4f26..264e0a4 100644
 --- a/pkg/controller/certificates/issuing/internal/secret.go
 +++ b/pkg/controller/certificates/issuing/internal/secret.go
-@@ -110,10 +110,16 @@ func (s *SecretsManager) UpdateData(ctx context.Context, crt *cmapi.Certificate,
+@@ -120,10 +120,16 @@ func (s *SecretsManager) UpdateData(ctx context.Context, crt *cmapi.Certificate,
  		WithAnnotations(secret.Annotations).WithLabels(secret.Labels).
  		WithData(secret.Data).WithType(secret.Type)
  
@@ -332,10 +332,10 @@ index dc0905ddc..c8a604da2 100644
  		applyCnf = applyCnf.WithOwnerReferences(&applymetav1.OwnerReferenceApplyConfiguration{
  			APIVersion: &ref.APIVersion, Kind: &ref.Kind,
 diff --git a/pkg/controller/certificates/issuing/internal/secret_test.go b/pkg/controller/certificates/issuing/internal/secret_test.go
-index e2b5b723c..7d28787c0 100644
+index ed66f5b..3673d26 100644
 --- a/pkg/controller/certificates/issuing/internal/secret_test.go
 +++ b/pkg/controller/certificates/issuing/internal/secret_test.go
-@@ -98,6 +98,14 @@ func Test_SecretsManager(t *testing.T) {
+@@ -97,6 +97,14 @@ func Test_SecretsManager(t *testing.T) {
  		gen.SetCertificateKeystore(&cmapi.CertificateKeystores{PKCS12: &cmapi.PKCS12Keystore{Create: true, Password: &keystorePassword}}),
  	)
  
@@ -347,10 +347,10 @@ index e2b5b723c..7d28787c0 100644
 +		gen.SetCertificateOwnerRef(false),
 +	)
 +
- 	block, _, _ := pem.SafeDecodePrivateKey(baseCertBundle.PrivateKeyBytes)
- 	tlsDerContent := block.Bytes
- 
-@@ -306,6 +314,192 @@ func Test_SecretsManager(t *testing.T) {
+ 	// PKCS#12 passwords are encoded as UCS-2, so a password containing a rune
+ 	// outside the Basic Multilingual Plane can never be encoded. The webhook
+ 	// only checks that the password is non-empty, so such a Certificate is
+@@ -324,6 +332,192 @@ func Test_SecretsManager(t *testing.T) {
  			expectedErr: false,
  		},
  
@@ -544,10 +544,10 @@ index e2b5b723c..7d28787c0 100644
  			certificateOptions: controllerpkg.CertificateOptions{EnableOwnerRef: false},
  			certificate:        baseCertWithSecretTemplate,
 diff --git a/pkg/controller/certificates/issuing/secret_manager_test.go b/pkg/controller/certificates/issuing/secret_manager_test.go
-index 93dd2ae9e..d807ca3ae 100644
+index 26c1d6b..1fa764d 100644
 --- a/pkg/controller/certificates/issuing/secret_manager_test.go
 +++ b/pkg/controller/certificates/issuing/secret_manager_test.go
-@@ -608,6 +608,72 @@ func Test_ensureSecretData(t *testing.T) {
+@@ -617,6 +617,72 @@ func Test_ensureSecretData(t *testing.T) {
  			},
  			expectedAction: false,
  		},
@@ -621,7 +621,7 @@ index 93dd2ae9e..d807ca3ae 100644
  			enableOwnerRef: true,
  			cert: &cmapi.Certificate{
 diff --git a/test/unit/gen/certificate.go b/test/unit/gen/certificate.go
-index 94dbf2570..4c8408067 100644
+index 94dbf25..4c84080 100644
 --- a/test/unit/gen/certificate.go
 +++ b/test/unit/gen/certificate.go
 @@ -308,3 +308,9 @@ func SetCertificateKeystore(keystores *v1.CertificateKeystores) CertificateModif

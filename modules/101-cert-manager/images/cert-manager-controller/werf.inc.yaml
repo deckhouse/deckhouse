@@ -81,7 +81,7 @@ shell:
     touch /crds-validated
 ---
 image: {{ $.ModuleName }}/{{ $.ImageName }}-artifact
-from: {{ index $.Images "builder/golang-1.26" }}
+from: {{ index $.Images "builder/golang-1.27" }}
 final: false
 import:
 - from: {{ $.ModuleName }}/{{ $.ImageName }}-ci-validator

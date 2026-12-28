@@ -907,7 +907,7 @@ namespace: d8-ingress-gateway
 		})
 	})
 
-	Context("<cert-manager 1.21 options>", func() {
+	Context("<cert-manager 1.22 options>", func() {
 		letsencryptIssuers := []string{
 			"letsencrypt",
 			"letsencrypt-staging",

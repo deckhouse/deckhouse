@@ -245,6 +245,15 @@ With `useOnlyRecursive: true`, the controller sends the checks only to the liste
 and DNS over HTTPS requests go through the proxy server.
 A DNS server of the internal network that resolves external names works as well: specify it in the `IP:port` form.
 
+cert-manager 1.22 also allows a DNS-01 solver to set its own `nameservers` list in an
+`Issuer` or `ClusterIssuer`. This list overrides `recursiveSettings.nameservers` for that
+solver and disables the authoritative-name-server check for it. Keep `recursiveSettings`
+for the controller-wide default and use the solver setting only for zones that need a
+different resolver.
+
+When ARI is enabled, set `spec.acme.renewalInformationSource: None` on an individual
+`Issuer` or `ClusterIssuer` to keep that issuer on the regular `renewBefore` schedule.
+
 Before the `HTTP-01` verification, the controller also requests the verification URL of the domain
 through the proxy server.
 If the proxy server cannot reach the public address of the cluster, add the domain to `noProxy`.
