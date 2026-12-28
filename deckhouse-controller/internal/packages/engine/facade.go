@@ -69,7 +69,7 @@ type Application struct {
 	// controller (spec.update, the deckhouse ModuleConfig).
 	UpdateSettings releaseupdater.Settings
 	// ApplyNow skips the update windows (model.Policy.Force): the Application controller sets it
-	// while the apply-now annotation names spec.packageVersion. It never skips the requirements,
+	// when apply-now covers the upgrade. It never skips the requirements,
 	// the dependents or the settings check.
 	ApplyNow bool
 	// Requirements of the ApplicationPackageVersion of Version (application.requirementsOf).
@@ -404,8 +404,7 @@ func (e *Engine) Ready() bool {
 
 // policyOf translates the update settings: Manual updates at once; any other mode, AutoPatch
 // included, is Auto and announces the update when a notification webhook is set, then waits for the
-// windows for every version the controller asks for, unless applyNow (the apply-now annotation
-// naming that version) forces it.
+// windows for every version the controller asks for, unless applyNow forces the upgrade.
 func policyOf(settings releaseupdater.Settings, applyNow bool) model.Policy {
 	policy := model.Policy{Mode: model.UpdateModeAuto, Force: applyNow}
 	if settings.InManualMode() {

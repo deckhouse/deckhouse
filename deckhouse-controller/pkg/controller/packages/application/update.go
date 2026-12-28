@@ -18,6 +18,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/Masterminds/semver/v3"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/util/workqueue"
@@ -62,12 +63,29 @@ func (r *reconciler) updateSettings(app *v1alpha1.Application) releaseupdater.Se
 	return settings
 }
 
-// applyNow reports whether the application asks to skip the update windows for the version the engine runs
-// (v1alpha1.PackageAnnotationApplyNow).
+// applyNow reports whether the application upgrade is within the apply-now limit.
 func applyNow(app *v1alpha1.Application) bool {
-	version := app.Annotations[v1alpha1.PackageAnnotationApplyNow]
+	limit := app.Annotations[v1alpha1.PackageAnnotationApplyNow]
+	if limit == "" {
+		return false
+	}
 
-	return version != "" && version == app.TargetVersion()
+	maxVersion, err := semver.NewVersion(limit)
+	if err != nil {
+		return false
+	}
+
+	installed, err := semver.NewVersion(installedVersion(app))
+	if err != nil {
+		return false
+	}
+
+	next, err := semver.NewVersion(app.TargetVersion())
+	if err != nil {
+		return false
+	}
+
+	return installed.LessThan(next) && next.LessThanEqual(maxVersion)
 }
 
 // updateInputChanged passes an update of the status the automatic update steps on: the installed version,

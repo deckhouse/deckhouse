@@ -106,10 +106,7 @@ const (
 	// the Module controller writes it, and runs the module from it while the registry is unreachable.
 	PackageAnnotationDevDigest = "packages.deckhouse.io/dev-digest"
 
-	// PackageAnnotationApplyNow skips the update windows of an Application or a Module for one version: its value is
-	// the version to apply now, and it takes effect only while TargetVersion equals it exactly, as a string ("v1.2.3"
-	// does not match "1.2.3"). Bound to a version rather than "true" because a package, unlike a release, lives across
-	// versions: the next update obeys the windows again without anyone removing the annotation.
+	// PackageAnnotationApplyNow skips application update windows for upgrades through the annotated version inclusive.
 	PackageAnnotationApplyNow = "packages.deckhouse.io/apply-now"
 )
 
