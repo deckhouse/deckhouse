@@ -15,7 +15,7 @@ endif
 ROOT_DIR := ../..
 WERF_BIN := $(ROOT_DIR)/bin/werf
 MODULE_PATH ?=
-HUGO_IMAGE ?= ghcr.io/gohugoio/hugo:v0.170.1
+HUGO_IMAGE ?= ghcr.io/gohugoio/hugo:v0.173.2
 AI_EXPORT_SRC ?= backends/docs-builder-template
 
 WERF_REPO ?= :local
