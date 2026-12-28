@@ -1,5 +1,5 @@
 diff --git a/go.mod b/go.mod
-index 6ca7dc1..eda2668 100644
+index 6ca7dc1..aeaac4e 100644
 --- a/go.mod
 +++ b/go.mod
 @@ -1,9 +1,9 @@
@@ -64,7 +64,7 @@ index 6ca7dc1..eda2668 100644
  	github.com/Masterminds/goutils v1.1.1 // indirect
  	github.com/Masterminds/semver/v3 v3.3.0 // indirect
  	github.com/agext/levenshtein v1.2.3 // indirect
-@@ -61,18 +61,17 @@ require (
+@@ -61,19 +61,18 @@ require (
  	github.com/cespare/xxhash/v2 v2.3.0 // indirect
  	github.com/coreos/go-semver v0.3.1 // indirect
  	github.com/coreos/go-systemd/v22 v22.5.0 // indirect
@@ -81,11 +81,13 @@ index 6ca7dc1..eda2668 100644
  	github.com/google/s2a-go v0.1.9 // indirect
 -	github.com/googleapis/enterprise-certificate-proxy v0.3.6 // indirect
 -	github.com/googleapis/gax-go/v2 v2.15.0 // indirect
+-	github.com/grpc-ecosystem/grpc-gateway/v2 v2.26.3 // indirect
 +	github.com/googleapis/enterprise-certificate-proxy v0.3.11 // indirect
 +	github.com/googleapis/gax-go/v2 v2.17.0 // indirect
- 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.26.3 // indirect
++	github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0 // indirect
  	github.com/hashicorp/go-uuid v1.0.3 // indirect
  	github.com/hashicorp/hcl/v2 v2.18.1 // indirect
+ 	github.com/huandu/xstrings v1.5.0 // indirect
 @@ -89,7 +88,6 @@ require (
  	github.com/mitchellh/reflectwalk v1.0.2 // indirect
  	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
@@ -134,7 +136,7 @@ index 6ca7dc1..eda2668 100644
  
  replace github.com/dexidp/dex/api/v2 => ./api/v2
 diff --git a/go.sum b/go.sum
-index efa0565..2b2e29e 100644
+index efa0565..d3c751c 100644
 --- a/go.sum
 +++ b/go.sum
 @@ -1,21 +1,21 @@
@@ -200,6 +202,17 @@ index efa0565..2b2e29e 100644
  github.com/gorilla/handlers v1.5.2 h1:cLTUSsNkgcwhgRqvCNmdbRWG0A3N4F+M2nWKdScwyEE=
  github.com/gorilla/handlers v1.5.2/go.mod h1:dX+xVpaxdSw+q0Qek8SSsl3dfMk3jNddUkMzo0GtH0w=
  github.com/gorilla/mux v1.8.1 h1:TuBL49tXwgrFYWhqrNgrUNEY92u81SPhu7sTdzQEiWY=
+@@ -104,8 +104,8 @@ github.com/gorilla/sessions v1.2.1 h1:DHd3rPN5lE3Ts3D8rKkQ8x/0kqfeNmBAaiSi+o7Fsg
+ github.com/gorilla/sessions v1.2.1/go.mod h1:dk2InVEVJ0sfLlnXv9EAgkf6ecYs/i80K/zI+bUmuGM=
+ github.com/grpc-ecosystem/go-grpc-prometheus v1.2.0 h1:Ovs26xHkKqVztRpIrF/92BcuyuQ/YW4NSIpoGtfXNho=
+ github.com/grpc-ecosystem/go-grpc-prometheus v1.2.0/go.mod h1:8NvIoxWQoOIhqOTXgfV/d3M/q6VIi02HzZEHgUlZvzk=
+-github.com/grpc-ecosystem/grpc-gateway/v2 v2.26.3 h1:5ZPtiqj0JL5oKWmcsq4VMaAW5ukBEgSGXEN89zeH1Jo=
+-github.com/grpc-ecosystem/grpc-gateway/v2 v2.26.3/go.mod h1:ndYquD05frm2vACXE1nsccT4oJzjhw2arTS2cpUD1PI=
++github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0 h1:5VipnvEpbqr2gA2VbM+nYVbkIF28c5ZQfqCBQ5g2xfk=
++github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0/go.mod h1:Hyl3n6Twe1hvtd9XUXDec4pTvgMSEixRuQKPTMH2bNs=
+ github.com/hashicorp/go-uuid v1.0.2/go.mod h1:6SBZvOh/SIDV7/2o3Jml5SYk/TvGqwFJ/bN7x4byOro=
+ github.com/hashicorp/go-uuid v1.0.3 h1:2gKiV6YVmrJ1i2CKKa9obLvRieoRGviZFL26PcT/Co8=
+ github.com/hashicorp/go-uuid v1.0.3/go.mod h1:6SBZvOh/SIDV7/2o3Jml5SYk/TvGqwFJ/bN7x4byOro=
 @@ -165,7 +165,6 @@ github.com/olekukonko/tablewriter v0.0.5/go.mod h1:hPp6KlRPjbx+hW8ykQs1w3UBbZlj6
  github.com/pkg/errors v0.8.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
  github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=

@@ -371,6 +371,7 @@ It lists the `go.mod` requirements that the patch set changes over the upstream 
 | `github.com/go-logr/logr` | v1.4.3 | v1.4.4 |
 | `github.com/googleapis/enterprise-certificate-proxy` | v0.3.6 | v0.3.11 |
 | `github.com/googleapis/gax-go/v2` | v2.15.0 | v2.17.0 |
+| `github.com/grpc-ecosystem/grpc-gateway/v2` | v2.26.3 | v2.29.0 |
 | `github.com/russellhaering/goxmldsig` | v1.5.0 | v1.6.0 |
 | `github.com/stretchr/testify` | v1.11.1 | v1.12.1 |
 | `go.etcd.io/etcd/api/v3` | v3.6.4 | v3.6.14 |
