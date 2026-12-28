@@ -55,6 +55,7 @@ func nodeChecks(deps nodeCheckDeps) []preflight.Check {
 		checks.LocalhostDomain(deps.NodeInterface, deps.GlobalOpts),
 		checks.TimeDrift(deps.NodeInterface),
 		checks.HostNetworkCIDRIntersection(deps.MetaConfig, deps.NodeInterface),
+		checks.NodeCiliumRouting(deps.MetaConfig, deps.NodeInterface),
 		checks.NodeHostname(deps.NodeInterface),
 		checks.NodeLeftovers(deps.NodeInterface),
 		checks.NodeCRIRequirements(deps.MetaConfig, deps.NodeInterface),

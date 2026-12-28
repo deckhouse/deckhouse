@@ -703,6 +703,7 @@ dhctl bootstrap \
 - `--preflight-skip-check=static-free-disk-space` — пропуск проверки достаточного свободного места на диске узла;
 - `--preflight-skip-check=node-internal-network` — пропуск проверки наличия у узла адреса внутри `internalNetworkCIDRs`;
 - `--preflight-skip-check=host-network-cidr-intersection` — пропуск проверки пересечения CIDR кластера с сетями узла;
+- `--preflight-skip-check=node-cilium-routing` — пропуск проверки правил маршрутизации для всего IPv4-трафика, которые могут сработать до обращения к таблице `local` в Cilium;
 - `--preflight-skip-check=registry-access-through-proxy` — пропуск проверки доступа к хранилищу образов через прокси-сервер;
 - `--preflight-skip-check=cloud-api-accessibility` — пропуск проверки доступности Cloud API;
 - `--preflight-skip-check=cloud-api-from-installer` — пропуск проверки того, что сам установщик дотягивается до API облачного провайдера;
@@ -728,7 +729,7 @@ bootstrap. Пропустить их флагом нельзя.
 
 Проверки узла — `sudo-installed`, `sudo-allowed`, `python-modules`, `resolve-localhost`,
 `time-drift`, `node-hostname`, `node-disk-space`, `node-leftovers`,
-`node-cri-requirements`, `node-internal-network`, `node-system-requirements` и
+`node-cri-requirements`, `node-internal-network`, `node-cilium-routing`, `node-system-requirements` и
 `host-network-cidr-intersection` — также выполняются и на облачном master-узле, и на
 статическом. Имена на обоих путях одинаковые.
 

@@ -26,6 +26,7 @@ var generatedPreflightChecks = []string{
 	"immutable-supported-provider",
 	"instance-class-provider",
 	"network-single-source",
+	"node-cilium-routing",
 	"node-cri-requirements",
 	"node-disk-space",
 	"node-hostname",

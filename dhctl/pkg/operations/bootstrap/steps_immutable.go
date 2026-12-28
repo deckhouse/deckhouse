@@ -403,6 +403,7 @@ func (b *ClusterBootstrapper) disableChecksImmutableMasterCannotAnswer(runner *p
 		checks.LocalhostDomainCheckName,
 		checks.TimeDriftCheckName,
 		checks.HostNetworkCIDRIntersectionCheckName,
+		checks.NodeCiliumRoutingCheckName,
 		checks.NodeHostnameCheckName,
 		checks.NodeLeftoversCheckName,
 		checks.NodeCRIRequirementsCheckName,
