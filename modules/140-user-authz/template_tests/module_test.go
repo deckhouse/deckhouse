@@ -1577,6 +1577,16 @@ var _ = Describe("Module :: user-authz :: helm template ::", func() {
 		}
 	})
 
+	It("Should omit webhook alerts in CE even when multi-tenancy is enabled", func() {
+		f.ValuesSetFromYaml("global.enabledModules", `["operator-prometheus", "operator-prometheus-crd"]`)
+		f.ValuesSet("global.deckhouseEdition", "CE")
+		f.ValuesSet("userAuthz.enableMultiTenancy", true)
+		f.HelmRender()
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+		Expect(f.KubernetesResource("PrometheusRule", "d8-system", "user-authz-user-authz-controller").Exists()).To(BeTrue())
+		Expect(f.KubernetesResource("PrometheusRule", "d8-system", "user-authz-user-authz-webhook").Exists()).To(BeFalse())
+	})
+
 	Context("Namespace access permissions based on edition", func() {
 		Context("EE edition (non-CE)", func() {
 			BeforeEach(func() {
