@@ -19,7 +19,6 @@ package requirements
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/Masterminds/semver/v3"
 
@@ -42,15 +41,6 @@ var SystemNamespacesPSSConstraints = map[string][]string{
 
 const SystemNamespacesPSSKey = "systemNamespacesPSSRestrictedReady"
 
-// Audit results expire even when the hook stops running. Allow for several
-// one-minute audit intervals because a full audit can outlast its interval.
-const systemNamespacesPSSMaxAuditAge = 10 * time.Minute
-
-type SystemNamespacesPSSAudit struct {
-	AuditedAt time.Time
-	Problem   string
-}
-
 func init() {
 	requirements.RegisterCheck(SystemNamespacesPSSKey, checkSystemNamespacesPSS)
 }
@@ -59,26 +49,14 @@ func checkSystemNamespacesPSS(required string, getter requirements.ValueGetter) 
 	if required != "true" {
 		return false, fmt.Errorf("invalid %s requirement value %q", SystemNamespacesPSSKey, required)
 	}
-	// Only installations crossing into 1.80 need the migration check. A new
-	// violation after that transition must not block a repair release.
+	// The installed 1.79 release checks the audit before switching to 1.80.
+	// This build no longer produces migration evidence. Fail closed if we
+	// cannot confirm that the transition has already happened.
 	rawVersion, _ := getter.Get("global.deckhouseVersion")
-	if installed, ok := rawVersion.(string); ok {
-		v, err := semver.StrictNewVersion(strings.TrimPrefix(installed, "v"))
-		if err == nil && (v.Major() > 1 || v.Major() == 1 && v.Minor() >= 80) {
-			return true, nil
-		}
-	}
-	raw, _ := getter.Get(SystemNamespacesPSSKey)
-	audit, ok := raw.(SystemNamespacesPSSAudit)
-	if !ok {
-		return false, fmt.Errorf("waiting for the first Pod Security Standards Restricted audit of system namespaces")
-	}
-	if audit.Problem != "" {
-		return false, fmt.Errorf("system namespace PSS Restricted audit: %s", audit.Problem)
-	}
-	age := time.Since(audit.AuditedAt)
-	if audit.AuditedAt.IsZero() || age < 0 || age > systemNamespacesPSSMaxAuditAge {
-		return false, fmt.Errorf("waiting for a fresh Pod Security Standards Restricted audit of system namespaces")
+	installed, _ := rawVersion.(string)
+	v, err := semver.StrictNewVersion(strings.TrimPrefix(installed, "v"))
+	if err != nil || v.Major() < 1 || (v.Major() == 1 && v.Minor() < 80) {
+		return false, fmt.Errorf("cannot confirm the system namespace PSS migration for installed version %q", installed)
 	}
 	return true, nil
 }

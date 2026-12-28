@@ -68,7 +68,7 @@ func TestExportSystemPSSViolationOwners(t *testing.T) {
 	reader := fake.NewClientBuilder().WithObjects(deployment, replicaSet, pod, webhook, mirror).Build()
 	constraint := Constraint{
 		Meta: ConstraintMeta{Name: "d8-pod-security-restricted-system", SourceType: "PSS"},
-		Spec: ConstraintSpec{EnforcementAction: "warn"},
+		Spec: ConstraintSpec{EnforcementAction: "deny"},
 		Status: ConstraintStatus{Violations: []*Violation{
 			{Kind: "Pod", Name: pod.GetName(), Namespace: pod.GetNamespace()},
 			{Kind: "Deployment", Name: webhook.GetName(), Namespace: webhook.GetNamespace()},

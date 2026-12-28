@@ -148,7 +148,32 @@ rules:
   - apiGroups:
       - connection.gatekeeper.sh
     resources:
+      - connections
+    verbs:
+      - get
+      - list
+      - watch
+      - update
+  - apiGroups:
+      - connection.gatekeeper.sh
+    resources:
       - connections/status
+    verbs:
+      - get
+      - patch
+      - update
+  - apiGroups:
+      - audit.gatekeeper.sh
+    resources:
+      - audittriggers
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - audit.gatekeeper.sh
+    resources:
+      - audittriggers/status
     verbs:
       - get
       - patch

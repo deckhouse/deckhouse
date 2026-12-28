@@ -119,4 +119,18 @@ admissionPolicyEngine:
 		Expect(ruleVerbs(role.Field("rules").Result, "externaldata.gatekeeper.sh", "providers/status")).
 			To(ContainElement("update"))
 	})
+
+	It("must let Gatekeeper migrate Connection storage and process AuditTriggers", func() {
+		Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+		role := f.KubernetesGlobalResource("ClusterRole", "d8:admission-policy-engine:gatekeeper")
+		Expect(role.Exists()).To(BeTrue())
+		rules := role.Field("rules").Result
+		Expect(ruleVerbs(rules, "connection.gatekeeper.sh", "connections")).
+			To(ContainElements("get", "list", "watch", "update"))
+		Expect(ruleVerbs(rules, "audit.gatekeeper.sh", "audittriggers")).
+			To(ContainElements("get", "list", "watch"))
+		Expect(ruleVerbs(rules, "audit.gatekeeper.sh", "audittriggers/status")).
+			To(ContainElements("get", "patch", "update"))
+	})
 })

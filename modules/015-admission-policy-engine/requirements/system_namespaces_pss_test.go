@@ -16,57 +16,21 @@ limitations under the License.
 
 package requirements
 
-import (
-	"strings"
-	"testing"
-	"time"
-)
+import "testing"
 
-type auditValueGetter struct {
-	value   any
-	version string
-}
+type installedVersion string
 
-func (g auditValueGetter) Get(key string) (any, bool) {
-	if key == "global.deckhouseVersion" {
-		return g.version, g.version != ""
+func (v installedVersion) Get(key string) (any, bool) {
+	if key != "global.deckhouseVersion" {
+		panic("unexpected requirement lookup: " + key)
 	}
-	return g.value, g.value != nil
-}
-
-func TestSystemNamespacesPSSRequirement(t *testing.T) {
-	now := time.Now()
-	for _, tt := range []struct {
-		name      string
-		value     any
-		wantError string
-	}{
-		{name: "clean audit", value: SystemNamespacesPSSAudit{AuditedAt: now}},
-		{name: "missing snapshot", wantError: "first"},
-		{name: "stale audit", value: SystemNamespacesPSSAudit{AuditedAt: now.Add(-11 * time.Minute)}, wantError: "fresh"},
-		{name: "future audit", value: SystemNamespacesPSSAudit{AuditedAt: now.Add(time.Hour)}, wantError: "fresh"},
-		{name: "violations", value: SystemNamespacesPSSAudit{AuditedAt: now, Problem: "reports 205 violations"}, wantError: "reports 205 violations"},
-		{name: "incomplete audit", value: SystemNamespacesPSSAudit{AuditedAt: now, Problem: "waiting for a completed audit"}, wantError: "waiting for a completed audit"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			passed, err := checkSystemNamespacesPSS("true", auditValueGetter{value: tt.value, version: "v1.78.5"})
-			if tt.wantError == "" {
-				if !passed || err != nil {
-					t.Fatalf("expected release to pass, got %v, %v", passed, err)
-				}
-				return
-			}
-			if passed || err == nil || !strings.Contains(err.Error(), tt.wantError) {
-				t.Fatalf("expected release to be blocked with %q, got %v, %v", tt.wantError, passed, err)
-			}
-		})
-	}
+	return string(v), v != ""
 }
 
 func TestMigrationOnlyOnUpgrade(t *testing.T) {
-	for version, want := range map[string]bool{"v1.78.5": false, "unknown": false, "": false, "v1.79.0": false, "1.79.3": false, "v1.80.0": true} {
+	for version, want := range map[string]bool{"v1.78.5": false, "unknown": false, "": false, "v1.79.0": false, "1.79.3": false, "v1.80.0": true, "v1.80.1": true, "v1.81.0": true} {
 		t.Run(version, func(t *testing.T) {
-			passed, err := checkSystemNamespacesPSS("true", auditValueGetter{version: version})
+			passed, err := checkSystemNamespacesPSS("true", installedVersion(version))
 			if passed != want || (err == nil) != want {
 				t.Fatalf("installed %q: passed=%t, err=%v", version, passed, err)
 			}

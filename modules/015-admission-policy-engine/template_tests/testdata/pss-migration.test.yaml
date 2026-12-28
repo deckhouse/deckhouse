@@ -34,3 +34,16 @@ tests:
       - eval_time: 11m
         expr: ALERTS
         exp_samples: []
+
+  - interval: 1m
+    input_series:
+      - series: 'deckhouse_build_info{version="dev"}'
+        values: '1+0x10'
+      - series: 'd8_gatekeeper_exporter_constraint_information{name="d8-pod-security-restricted-system",enforcementAction="deny"}'
+        values: '1+0x10'
+    promql_expr_test:
+      - eval_time: 10m
+        expr: ALERTS
+        exp_samples:
+          - labels: 'ALERTS{alertname="D8SystemNamespaceRestrictedMigrationDev",alertstate="firing",d8_component="gatekeeper",d8_module="admission-policy-engine",severity_level="5"}'
+            value: 1

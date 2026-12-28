@@ -1,12 +1,10 @@
 ## Patches
 
-### 001-fail-incomplete-audit.patch
-
-Record whether Gatekeeper completed the workload audit used by the system namespace PSS upgrade check.
-
 ### 999-fix-cve.patch
 
-Fix CVEs:
+Gatekeeper 3.24.0 already contains dependency versions newer than the CVE overrides used for 3.23.1. The patch is intentionally empty so the image build keeps one stable patch glob without downgrading or reapplying those dependencies.
+
+The previous 3.23.1 overrides covered these CVEs:
 - CVE-2026-56851
 - CVE-2026-56854
 - CVE-2026-56855

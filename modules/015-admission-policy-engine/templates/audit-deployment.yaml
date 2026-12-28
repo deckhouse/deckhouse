@@ -73,6 +73,7 @@ spec:
         - --audit-chunk-size=500
         - --audit-match-kind-only=true
         - --emit-audit-events=false
+        - --emit-admission-audit-annotations=true
         - --operation=audit
         - --operation=status
         - --operation=mutation-status

@@ -19,6 +19,27 @@ These policies complement each other. If multiple policies are applied to a sing
 
 In addition to policies that prohibit using parameters different from the set requirements, the module supports the [SecurityPolicyException](#security-policy-exceptions) resource, which allows creating fine-grained exceptions from security policy checks. With this resource, you can allow using specific parameters for individual pods or containers without changing security policies applied to the entire namespace.
 
+## Module component placement
+
+The module does not support the `nodeSelector` parameter in ModuleConfig.
+To designate a node group for the module, add the following label to the [`spec.nodeTemplate.labels`](/modules/node-manager/cr.html#nodegroup-v1-spec-nodetemplate-labels) field of the NodeGroup.
+
+```yaml
+spec:
+  nodeTemplate:
+    labels:
+      node-role.deckhouse.io/admission-policy-engine: ""
+```
+
+If the cluster has nodes with this label, the scheduler can place the `gatekeeper-audit` pod only on those nodes.
+
+For `gatekeeper-controller-manager` pods, the scheduler prefers nodes with this label over system nodes.
+It can still select a system or control plane node even when dedicated nodes are available.
+
+Changing a node label does not move a running `gatekeeper-controller-manager` pod. The scheduler takes the label into account the next time it schedules a pod. To check the current placement, run `d8 k -n d8-admission-policy-engine get pods -o wide`.
+
+If all `gatekeeper-controller-manager` replicas are unavailable, the API server rejects requests that require validation by the [main webhook](#why-the-validating-webhook-is-a-critical-component) (`failurePolicy: Fail`). Therefore, do not place `gatekeeper-controller-manager` exclusively on nodes that may become unavailable.
+
 ## How validation failure messages are displayed
 
 Depending on how pods are created, there are differences in how the API generates messages regarding validation failures (violations of established policies):

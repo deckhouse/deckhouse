@@ -27,7 +27,15 @@ source "../common/scripts/lib.sh"
 # Keep the bearer token in private files, outside command-line arguments and logs.
 umask 077
 request_dir="$(mktemp -d)"
-trap 'rm -rf "${request_dir}"' EXIT
+port_forward_pid=""
+cleanup() {
+  if [[ -n "${port_forward_pid}" ]]; then
+    kill "${port_forward_pid}" 2>/dev/null || true
+    wait "${port_forward_pid}" 2>/dev/null || true
+  fi
+  rm -rf "${request_dir}"
+}
+trap cleanup EXIT
 
 # The leader Service publishes this port only when the controller API is protected.
 # The process timeout also bounds kubectl discovery and retries.
@@ -71,6 +79,23 @@ for attempt in {1..6}; do
   leader_ip="${leader_ip%% *}"
   [[ -n "${leader_ip}" ]] || continue
 
+  if [[ -n "${controller_api_port}" && -z "${port_forward_pid}" ]]; then
+    leader_service="$(timeout --kill-after=1s 9s kubectl --request-timeout=8s \
+      -n d8-system get service deckhouse-leader -o jsonpath='{.metadata.name}' || true)"
+    if [[ -n "${leader_service}" ]]; then
+      kubectl -n d8-system port-forward --address 127.0.0.1 "service/${leader_service}" 4222:8080 \
+        >/tmp/e2e-ape-deckhouse-metrics-port-forward.log 2>&1 &
+      port_forward_pid=$!
+      for _ in {1..20}; do
+        if curl --disable --silent --show-error --fail --noproxy '*' --max-time 1 \
+            "http://127.0.0.1:4222/metrics/hooks" >/dev/null 2>&1; then
+          break
+        fi
+        sleep 1
+      done
+    fi
+  fi
+
   # curl --resolve requires brackets around IPv6 addresses.
   resolve_ip="${leader_ip}"
   if [[ "${resolve_ip}" == *:* ]]; then
@@ -84,13 +109,17 @@ for attempt in {1..6}; do
     if hook_metrics="$(curl "${curl_options[@]}" --proto '=https' \
         --config "${request_dir}/curlrc" \
         --cacert "${request_dir}/ca.crt" \
-        --resolve "${proxy_server_name}:${controller_api_port}:${resolve_ip}" \
+        --resolve "${proxy_server_name}:${controller_api_port}:127.0.0.1" \
         "${metrics_url}")"; then
       break
     fi
   else
-    metrics_url="http://${resolve_ip}:4222/metrics/hooks"
-    if hook_metrics="$(curl "${curl_options[@]}" --proto '=http' "${metrics_url}")"; then
+    metrics_url="http://${leader_ip}:4222/metrics/hooks"
+    leader_pod="$(timeout --kill-after=1s 9s kubectl --request-timeout=8s \
+      -n d8-system get pod -l app=deckhouse,leader=true \
+      -o jsonpath='{.items[0].metadata.name}' || true)"
+    if hook_metrics="$(kubectl -n d8-system exec "${leader_pod}" -c deckhouse -- \
+        /usr/bin/curl -sS --fail --max-time 10 "${metrics_url}")"; then
       break
     fi
   fi

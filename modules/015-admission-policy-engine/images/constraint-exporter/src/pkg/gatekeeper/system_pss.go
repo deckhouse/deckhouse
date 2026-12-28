@@ -68,7 +68,8 @@ func (e *SystemPSSOwnerExporter) Export(ctx context.Context, reader client.Reade
 	byNamespace := make(map[string][]workloadKey)
 
 	for _, constraint := range constraints {
-		if constraint.Meta.SourceType != "PSS" || constraint.Spec.EnforcementAction != "warn" {
+		if constraint.Meta.SourceType != "PSS" ||
+			(constraint.Spec.EnforcementAction != "warn" && constraint.Spec.EnforcementAction != "deny") {
 			continue
 		}
 		switch constraint.Meta.Name {
