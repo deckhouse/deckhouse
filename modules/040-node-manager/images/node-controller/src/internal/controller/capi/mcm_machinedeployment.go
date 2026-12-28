@@ -32,7 +32,7 @@ type mcmMachineDeploymentInput struct {
 	mdName           string // {prefix-}{ng.name}-{hash}
 	machineClassName string // {ng.name}-{hash}
 	machineClassKind string // cloudProvider.machineClassKind
-	region           string // cloudProvider.region (only used when nodeCapacity is set)
+	region           string // cloudProvider.region
 	checksum         string // checksum/machine-class annotation value
 	replicas         int64
 	awsSpot          bool // aws provider + instanceClass.spot → creationTimeout 5m
@@ -46,7 +46,9 @@ func buildMCMMachineDeployment(in mcmMachineDeploymentInput) *unstructured.Unstr
 	annotations := map[string]interface{}{
 		"zone": in.zone,
 	}
-	if nodeCapacity := in.resolved.NodeCapacity; nodeCapacity != nil {
+	// Even a group with a positive minimum can be empty if provisioning fails.
+	// Without a node template, the autoscaler can abort scale-up for unrelated groups.
+	if nodeCapacity := in.resolved.TemplateCapacity; nodeCapacity != nil {
 		annotations["cluster-autoscaler.kubernetes.io/scale-from-zero"] = "true"
 		annotations["cluster-autoscaler.kubernetes.io/node-region"] = in.region
 		annotations["cluster-autoscaler.kubernetes.io/node-cpu"] = nodeCapacity.CPU.String()
