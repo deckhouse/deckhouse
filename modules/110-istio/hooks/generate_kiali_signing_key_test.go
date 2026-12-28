@@ -85,4 +85,16 @@ data:
 			Expect(len(f.ValuesGet("istio.internal.kialiSigningKey").String())).To(Equal(32))
 		})
 	})
+
+	Context("kiali.enabled is false", func() {
+		BeforeEach(func() {
+			f.ValuesSet("istio.kiali.enabled", false)
+			f.BindingContexts.Set(f.KubeStateSet(``))
+			f.RunHook()
+		})
+		It("Skips generating signing key", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("istio.internal.kialiSigningKey").String()).To(BeEmpty())
+		})
+	})
 })

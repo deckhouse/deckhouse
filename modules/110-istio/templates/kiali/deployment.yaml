@@ -3,6 +3,7 @@ cpu: 50m
 memory: 500Mi
 {{- end }}
 
+{{- if .Values.istio.kiali.enabled }}
 {{- $versionInfo :=  get .Values.istio.internal.versionMap .Values.istio.internal.globalVersion }}
 {{- $imageSuffix := get $versionInfo "imageSuffix" }}
 {{- if (.Values.global.enabledModules | has "vertical-pod-autoscaler") }}
@@ -180,3 +181,4 @@ spec:
         secret:
           defaultMode: 420
           secretName: kiali-kube-rbac-proxy-tls
+{{- end }}

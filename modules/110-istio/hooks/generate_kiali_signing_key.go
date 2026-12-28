@@ -65,6 +65,9 @@ func applyKialiSecretFilter(obj *unstructured.Unstructured) (go_hook.FilterResul
 }
 
 func generateKialiSigningKey(_ context.Context, input *go_hook.HookInput) error {
+	if kialiEnabled := input.Values.Get("istio.kiali.enabled"); kialiEnabled.Exists() && !kialiEnabled.Bool() {
+		return nil
+	}
 	kialiSigningKey := ""
 	snapshots := input.Snapshots.Get("kiali_signing_key_secret")
 	if len(snapshots) == 1 {

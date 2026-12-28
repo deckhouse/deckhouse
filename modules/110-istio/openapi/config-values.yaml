@@ -35,6 +35,19 @@ properties:
       The class of the Ingress controller used for Kiali, metadata-exporter and proxy-api.
 
       Optional. By default, the `modules.ingressClass` global value is used.
+  kiali:
+    type: object
+    description: Kiali dashboard parameters.
+    default: {}
+    properties:
+      enabled:
+        type: boolean
+        description: |
+          Enable or disable the Kiali deployment and its web interface.
+
+          When set to `false`, Kiali and its Ingress/HTTPRoute/DexAuthenticator resources are not deployed, and the Istio traffic graph in the Deckhouse Console becomes unavailable.
+        default: true
+        x-examples: [false]
   federation:
     type: object
     x-doc-d8Editions:

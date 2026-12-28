@@ -2899,4 +2899,88 @@ authSignInURL: "https://auth.example.com/sign_in"
 			Expect(f.KubernetesResource("DexAuthenticator", "d8-istio", "istio").Exists()).To(BeFalse())
 		})
 	})
+
+	Context("kiali.enabled is false", func() {
+		BeforeEach(func() {
+			f.ValuesSetFromYaml("global", globalValues)
+			f.ValuesSet("global.modulesImages", GetModulesImages())
+			f.ValuesSetFromYamlWithOpenAPIDefaults("istio", istioValues)
+			f.ValuesSet("istio.kiali.enabled", false)
+			f.ValuesSet("istio.internal.deployDexAuthenticator", true)
+		})
+
+		It("omits all Kiali resources and public certificates when federation and multicluster are disabled", func() {
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			Expect(f.KubernetesResource("Deployment", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("VerticalPodAutoscaler", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("ConfigMap", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Service", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("PodDisruptionBudget", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Secret", "d8-istio", "kiali-basic-auth").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Secret", "d8-istio", "kiali-kube-rbac-proxy-tls").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Secret", "d8-istio", "kiali-signing-key").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("ServiceAccount", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesGlobalResource("ClusterRole", "d8:istio:kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesGlobalResource("ClusterRoleBinding", "d8:istio:kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Role", "d8-istio", "access-to-kiali-http").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("RoleBinding", "d8-istio", "access-to-kiali-http").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Ingress", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("DexAuthenticator", "d8-istio", "istio").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Certificate", "d8-istio", "istio").Exists()).To(BeFalse())
+		})
+
+		It("omits ListenerSet and HTTPRoute when Gateway API is enabled without federation or multicluster", func() {
+			f.ValuesSet("global.modules.gatewayAPI.enabled", true)
+			f.ValuesSet("global.discovery.gatewayAPIDefaultGateway.name", "shared-gateway")
+			f.ValuesSet("global.discovery.gatewayAPIDefaultGateway.namespace", "d8-alb")
+			f.HelmRender(WithAPIVersions("gateway.networking.k8s.io/v1/HTTPRoute", "gateway.networking.k8s.io/v1/ListenerSet"))
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			Expect(f.KubernetesResource("ListenerSet", "d8-istio", "istio").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("HTTPRoute", "d8-istio", "kiali-redirect").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("HTTPRoute", "d8-istio", "kiali").Exists()).To(BeFalse())
+			Expect(f.KubernetesResource("Certificate", "d8-istio", "istio-httproute").Exists()).To(BeFalse())
+		})
+
+		It("keeps ListenerSet, redirect HTTPRoute and Certificates without kiali deploy dependency when federation is enabled", func() {
+			f.ValuesSet("istio.federation.enabled", true)
+			f.ValuesSet("global.modules.gatewayAPI.enabled", true)
+			f.ValuesSet("global.discovery.gatewayAPIDefaultGateway.name", "shared-gateway")
+			f.ValuesSet("global.discovery.gatewayAPIDefaultGateway.namespace", "d8-alb")
+			f.HelmRender(WithAPIVersions("gateway.networking.k8s.io/v1/HTTPRoute", "gateway.networking.k8s.io/v1/ListenerSet"))
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			listenerSet := f.KubernetesResource("ListenerSet", "d8-istio", "istio")
+			Expect(listenerSet.Exists()).To(BeTrue())
+			Expect(listenerSet.Field("spec.listeners.#.name").String()).To(Equal(`["istio","istio-redirect"]`))
+			Expect(f.KubernetesResource("HTTPRoute", "d8-istio", "kiali-redirect").Exists()).To(BeTrue())
+			Expect(f.KubernetesResource("HTTPRoute", "d8-istio", "kiali").Exists()).To(BeFalse())
+
+			cert := f.KubernetesResource("Certificate", "d8-istio", "istio")
+			Expect(cert.Exists()).To(BeTrue())
+			Expect(cert.Field(`metadata.annotations.werf\.io/deploy-dependency-kiali`).Exists()).To(BeFalse())
+
+			httpRouteCert := f.KubernetesResource("Certificate", "d8-istio", "istio-httproute")
+			Expect(httpRouteCert.Exists()).To(BeTrue())
+			Expect(httpRouteCert.Field(`metadata.annotations.werf\.io/deploy-dependency-kiali`).Exists()).To(BeFalse())
+		})
+
+		It("omits custom certificate secret when federation and multicluster are disabled and keeps it when federation is enabled", func() {
+			f.ValuesSet("global.modules.https.mode", "CustomCertificate")
+			f.ValuesSetFromYaml("istio.internal.customCertificateData", `
+tls.crt: CRTCRTCRT
+tls.key: KEYKEYKEY
+`)
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+			Expect(f.KubernetesResource("Secret", "d8-istio", "istio-ingress-tls-customcertificate").Exists()).To(BeFalse())
+
+			f.ValuesSet("istio.federation.enabled", true)
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+			Expect(f.KubernetesResource("Secret", "d8-istio", "istio-ingress-tls-customcertificate").Exists()).To(BeTrue())
+		})
+	})
 })

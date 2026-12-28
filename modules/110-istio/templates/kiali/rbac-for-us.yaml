@@ -1,3 +1,4 @@
+{{- if .Values.istio.kiali.enabled }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -171,3 +172,4 @@ subjects:
 - kind: ServiceAccount
   name: kiali
   namespace: d8-{{ $.Chart.Name }}
+{{- end }}

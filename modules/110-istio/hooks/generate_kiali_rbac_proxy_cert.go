@@ -86,6 +86,9 @@ func applyKialiRBACProxyTLSFilter(obj *unstructured.Unstructured) (go_hook.Filte
 }
 
 func generateKialiRBACProxyCert(_ context.Context, input *go_hook.HookInput) error {
+	if kialiEnabled := input.Values.Get("istio.kiali.enabled"); kialiEnabled.Exists() && !kialiEnabled.Bool() {
+		return nil
+	}
 	ca := certificate.Authority{
 		Cert: input.Values.Get(globalRBACProxyCACertPath).String(),
 		Key:  input.Values.Get(globalRBACProxyCAKeyPath).String(),

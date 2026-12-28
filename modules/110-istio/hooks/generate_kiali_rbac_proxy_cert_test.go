@@ -129,6 +129,21 @@ var _ = Describe("Istio hooks :: generate_kiali_rbac_proxy_cert ::", func() {
 			Expect(f).ToNot(ExecuteSuccessfully())
 		})
 	})
+
+	Context("kiali.enabled is false", func() {
+		BeforeEach(func() {
+			f.ValuesSet("istio.kiali.enabled", false)
+			f.KubeStateSet("")
+			f.BindingContexts.Set(f.GenerateBeforeHelmContext())
+			f.RunHook()
+		})
+
+		It("Skips generating certificate", func() {
+			Expect(f).To(ExecuteSuccessfully())
+			Expect(f.ValuesGet("istio.internal.kialiRBACProxyTLS.crt").String()).To(BeEmpty())
+			Expect(f.ValuesGet("istio.internal.kialiRBACProxyTLS.key").String()).To(BeEmpty())
+		})
+	})
 })
 
 func kialiRBACProxySecretManifest(crt, key, caCert string) string {

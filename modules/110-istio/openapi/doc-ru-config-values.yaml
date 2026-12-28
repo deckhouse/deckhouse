@@ -17,6 +17,14 @@ properties:
       Класс Ingress-контроллера, который используется для Kiali, metadata-exporter и api-proxy.
 
       Опциональный параметр, по умолчанию используется глобальное значение `modules.ingressClass`.
+  kiali:
+    description: Параметры панели управления Kiali.
+    properties:
+      enabled:
+        description: |
+          Включает или отключает развёртывание Kiali и его веб-интерфейса.
+
+          При значении `false` Kiali и связанные с ним ресурсы (Ingress, HTTPRoute, DexAuthenticator) не создаются, а граф трафика Istio в Консоли Deckhouse становится недоступен.
   federation:
     description: Параметры федерации с другими кластерами.
     properties:

@@ -1,4 +1,4 @@
-{{- if .Values.global.modules.publicDomainTemplate }}
+{{- if and .Values.istio.kiali.enabled .Values.global.modules.publicDomainTemplate }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

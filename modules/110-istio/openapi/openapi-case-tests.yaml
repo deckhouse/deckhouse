@@ -32,6 +32,10 @@ positive:
             requests:
               cpu: 100m
               memory: 128Mi
+    - kiali:
+        enabled: false
+    - kiali:
+        enabled: true
     - ambient:
         enabled: false
     - ambient:

@@ -1,3 +1,4 @@
+{{- if .Values.istio.kiali.enabled }}
 {{- $versionInfo := get .Values.istio.internal.versionMap .Values.istio.internal.globalVersion }}
 {{- $revision := get $versionInfo "revision" }}
 ---
@@ -82,3 +83,4 @@ data:
       istio_annotation_action: false
       istio_injection_action: false
       istio_upgrade_action: false
+{{- end }}
