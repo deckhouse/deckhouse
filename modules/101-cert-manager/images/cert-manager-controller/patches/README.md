@@ -31,17 +31,3 @@ The check runs only when the module passes `--enable-gateway-api=true`, that is,
 serves the Gateway API CRDs; without them the patch changes nothing.
 The health endpoint of the controller starts after this check, so the Deployment carries a startup
 probe long enough for the whole retry period.
-
-### 999-FixCVE.patch
-
-Upgrade the dependencies of the controller, webhook, cainjector and ACME solver
-to pick up upstream fixes from OpenTelemetry, golang.org/x/net, and go-jose.
-
-Fix CVEs:
-
-- CVE-2026-116585
-- CVE-2026-116586
-- CVE-2026-116587
-- CVE-2026-128085
-- CVE-2026-78661
-- CVE-2026-97045
