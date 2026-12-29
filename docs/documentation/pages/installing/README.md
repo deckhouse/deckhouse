@@ -692,6 +692,7 @@ Node checks (the `PostInfraPreflights` phase):
 - `--preflight-skip-check=static-free-disk-space`: Skip the check that the node has enough free disk for the bootstrap.
 - `--preflight-skip-check=node-internal-network`: Skip the check that the node has an address inside `internalNetworkCIDRs`.
 - `--preflight-skip-check=host-network-cidr-intersection`: Skip the check for intersection between the cluster CIDRs and the host networks.
+- `--preflight-skip-check=node-cilium-routing`: Skip the warning about catch-all IPv4 routing rules that may take precedence over Cilium's local table lookup.
 - `--preflight-skip-check=registry-access-through-proxy`: Skip the check for accessing the registry through a proxy server.
 - `--preflight-skip-check=cloud-api-accessibility`: Skip the Cloud API accessibility check.
 - `--preflight-skip-check=cloud-api-from-installer`: Skip the check that the installer itself reaches the cloud provider API.
@@ -719,7 +720,7 @@ are named `ssh-*`. Both run on a cloud master as well as on a [static node](../g
 
 The node checks — `sudo-installed`, `sudo-allowed`, `python-modules`, `resolve-localhost`,
 `time-drift`, `node-hostname`, `node-disk-space`, `node-leftovers`,
-`node-cri-requirements`, `node-internal-network`, `node-system-requirements` and
+`node-cri-requirements`, `node-internal-network`, `node-cilium-routing`, `node-system-requirements` and
 `host-network-cidr-intersection` — also run on a cloud master as well as on a static node. Their
 names are the same on both paths.
 
