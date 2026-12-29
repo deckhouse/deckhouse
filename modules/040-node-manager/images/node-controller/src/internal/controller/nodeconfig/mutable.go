@@ -50,6 +50,12 @@ func (s *sourceReader) readMutableInputs(ctx context.Context) (clusterInputs, er
 	if err != nil {
 		return in, fmt.Errorf("read the platform document: %w", err)
 	}
+	for _, ext := range in.Platform.Extensions {
+		if ext.Name == nodeletExtension {
+			in.NodeletVersion = s.nodeletVersions().known(ext.Digest)
+			break
+		}
+	}
 
 	endpoints, err := s.readAPIServerEndpoints(ctx)
 	if err != nil {
@@ -125,7 +131,7 @@ func renderMutableSpecForNodeWithMeta(ng *v1.NodeGroup, node *corev1.Node, exist
 		Registry:     mutableNodeRegistry(in),
 		FeatureGates: maps.Clone(in.Platform.FeatureGates),
 		StaticPods:   mergeStaticPods(in.Platform.StaticPods, nodeStaticPods(in.NodeStaticPodRequests, in.NodeStaticPodRequestsRejected, ng.Name)),
-		Extensions:   mergeExtensions(in.Platform.Extensions, compiled.Extensions),
+		Extensions:   mergeExtensions(filterNodeletDowngrade(in.Platform.Extensions, existing, in.NodeletVersion), compiled.Extensions),
 	}, compiled.HasPatchV1Content
 }
 

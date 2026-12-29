@@ -21,11 +21,15 @@ import internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckh
 // Nodelet v0.2.1 and older reject a NodeConfig without spec.osImage,
 // so removing it too early prevents them from updating to v0.2.2 or newer.
 func publishedOSImage(desired internalv1alpha1.NodeSpec, existing *internalv1alpha1.NodeConfig) internalv1alpha1.OSImage {
+	return publishedOSImageForNodelet(desired, existing, "")
+}
+
+func publishedOSImageForNodelet(desired internalv1alpha1.NodeSpec, existing *internalv1alpha1.NodeConfig, bundledNodeletVersion string) internalv1alpha1.OSImage {
 	if desired.OSImage != (internalv1alpha1.OSImage{}) {
 		return desired.OSImage
 	}
 
-	if existing == nil || runsShippedNodelet(desired, existing) {
+	if existing == nil || runsShippedNodelet(desired, existing, bundledNodeletVersion) {
 		return internalv1alpha1.OSImage{}
 	}
 

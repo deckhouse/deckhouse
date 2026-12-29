@@ -29,7 +29,11 @@ var legacySystemTypes = map[internalv1alpha1.SystemType]internalv1alpha1.SystemT
 }
 
 func publishedSystemType(desired internalv1alpha1.NodeSpec, existing *internalv1alpha1.NodeConfig) internalv1alpha1.SystemType {
-	if existing != nil && (keepsNewSpelling(desired, existing) || runsShippedNodelet(desired, existing)) {
+	return publishedSystemTypeForNodelet(desired, existing, "")
+}
+
+func publishedSystemTypeForNodelet(desired internalv1alpha1.NodeSpec, existing *internalv1alpha1.NodeConfig, bundledNodeletVersion string) internalv1alpha1.SystemType {
+	if existing != nil && (keepsNewSpelling(desired, existing) || runsShippedNodelet(desired, existing, bundledNodeletVersion)) {
 		return desired.SystemType
 	}
 	return cmp.Or(legacySystemTypes[desired.SystemType], desired.SystemType)
@@ -43,13 +47,14 @@ func keepsNewSpelling(desired internalv1alpha1.NodeSpec, existing *internalv1alp
 	return !refused
 }
 
-func runsShippedNodelet(desired internalv1alpha1.NodeSpec, existing *internalv1alpha1.NodeConfig) bool {
+func runsShippedNodelet(desired internalv1alpha1.NodeSpec, existing *internalv1alpha1.NodeConfig, bundledNodeletVersion string) bool {
 	if !applied(existing) {
 		return false
 	}
 	i := slices.IndexFunc(desired.Extensions, func(ext internalv1alpha1.Extension) bool { return ext.Name == nodeletExtension })
 	if i < 0 {
-		return false
+		// nodelet was omitted because the node already runs a newer release build.
+		return isNodeletDowngrade(existing, bundledNodeletVersion)
 	}
 	return slices.ContainsFunc(existing.Status.Extensions, func(status internalv1alpha1.ExtensionStatus) bool {
 		return status.Name == nodeletExtension && status.Digest == desired.Extensions[i].Digest && status.State == extensionStateReady

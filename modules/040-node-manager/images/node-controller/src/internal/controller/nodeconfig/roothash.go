@@ -276,6 +276,7 @@ func repositorySegments(address, repo, registryPath string) []string {
 type rootHashWatcher struct {
 	sources  *sourceReader
 	resolver *rootHashResolver
+	nodelet  *nodeletVersionResolver
 	interval time.Duration
 }
 
@@ -304,30 +305,48 @@ func (w *rootHashWatcher) Start(ctx context.Context) error {
 	}
 }
 
-// tick reads what the cluster publishes and resolves the hash if that digest is new.
-// Every failure is logged and dropped: this fills an optional field, and nothing here
-// is worth taking the controller down for.
+// tick reads what the cluster publishes and resolves the OS image root hash and
+// nodelet OCI version labels if their digests are new. Every failure is logged
+// and dropped: these fill optional fields, and nothing here is worth taking the
+// controller down for.
 func (w *rootHashWatcher) tick(ctx context.Context) {
 	logger := log.FromContext(ctx)
 
 	images, err := w.sources.readImagesDigests(ctx)
 	if err != nil {
-		logger.Info("could not read the image digests while resolving the OS image root hash", "error", err)
+		logger.Info("could not read the image digests while resolving release image metadata", "error", err)
 		return
 	}
-	digest, err := digestAt(images, nodeManagerDigestsKey, osImageName)
-	if err != nil {
-		logger.Info("the release publishes no OS image digest yet", "error", err)
-		return
+
+	var osDigest string
+	if w.resolver != nil {
+		if d, err := digestAt(images, nodeManagerDigestsKey, osImageName); err != nil {
+			logger.Info("the release publishes no OS image digest yet", "error", err)
+		} else {
+			osDigest = d
+		}
 	}
-	if w.resolver.resolved(digest) {
+	sysextDigest, _ := digestAt(images, registryPackagesDigestsKey, nodeletSysextImage)
+	pkgDigest, _ := digestAt(images, registryPackagesDigestsKey, nodeletExtension)
+
+	osNeed := w.resolver != nil && osDigest != "" && !w.resolver.resolved(osDigest)
+	nodeletNeed := w.nodelet != nil && w.nodelet.needsRefresh(sysextDigest, pkgDigest)
+	if !osNeed && !nodeletNeed {
+		if w.nodelet != nil {
+			w.nodelet.prune(sysextDigest, pkgDigest)
+		}
 		return
 	}
 
 	reg, imagesRepo, err := w.sources.readRegistry(ctx)
 	if err != nil {
-		logger.Info("could not read the registry while resolving the OS image root hash", "error", err)
+		logger.Info("could not read the registry while resolving release image metadata", "error", err)
 		return
 	}
-	w.resolver.refresh(ctx, reg, imagesRepo, digest)
+	if osNeed {
+		w.resolver.refresh(ctx, reg, imagesRepo, osDigest)
+	}
+	if nodeletNeed {
+		w.nodelet.refresh(ctx, reg, imagesRepo, sysextDigest, pkgDigest)
+	}
 }

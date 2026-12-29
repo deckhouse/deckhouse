@@ -87,7 +87,11 @@ func (r *Reconciler) Setup(_ context.Context, mgr ctrl.Manager) error {
 	// cluster publishes one digest at a time, so it is work per release, and doing
 	// it in the render would put a registry round trip — and a registry outage —
 	// in front of every node's configuration.
-	return mgr.Add(&rootHashWatcher{sources: r.sources, resolver: r.sources.rootHashes()})
+	return mgr.Add(&rootHashWatcher{
+		sources:  r.sources,
+		resolver: r.sources.rootHashes(),
+		nodelet:  r.sources.nodeletVersions(),
+	})
 }
 
 // ForPredicates drops Node updates that cannot change the render: it reads only
@@ -438,21 +442,24 @@ func (r *Reconciler) renderNodeWithMeta(ctx context.Context, ng *v1.NodeGroup, n
 		spec             internalv1alpha1.NodeSpec
 		patchV1Published bool
 	)
+	var nodeletVersion string
 	if IsMutable(ng) {
 		in, err := r.mutableInputs(ctx, p)
 		if err != nil {
 			return internalv1alpha1.NodeSpec{}, false, fmt.Errorf("read the inputs of a bashible node: %w", err)
 		}
+		nodeletVersion = in.NodeletVersion
 		spec, patchV1Published = renderMutableSpecForNodeWithMeta(ng, node, existing, in)
 	} else {
 		in, err := r.clusterInputs(ctx, ng, p)
 		if err != nil {
 			return internalv1alpha1.NodeSpec{}, false, fmt.Errorf("read the inputs of an Engine node: %w", err)
 		}
+		nodeletVersion = in.NodeletVersion
 		spec, patchV1Published = renderSpecForNodeWithMeta(ng, node, existing, in)
-		spec.OSImage = publishedOSImage(spec, existing)
+		spec.OSImage = publishedOSImageForNodelet(spec, existing, nodeletVersion)
 	}
-	spec.SystemType = publishedSystemType(spec, existing)
+	spec.SystemType = publishedSystemTypeForNodelet(spec, existing, nodeletVersion)
 	return spec, patchV1Published, nil
 }
 

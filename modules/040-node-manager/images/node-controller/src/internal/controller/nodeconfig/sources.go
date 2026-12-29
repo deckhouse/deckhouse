@@ -85,6 +85,10 @@ type clusterInputs struct {
 	KubernetesCA string
 	// SysextDigests maps an extension name to the image digest to pull.
 	SysextDigests map[string]string
+	// NodeletVersion is the OCI "nodelet" version label resolved for the
+	// cluster's nodelet image digest (sysext on Engine, package on Mutable).
+	// Empty when not resolved yet or absent on an older image.
+	NodeletVersion string
 	// RegistryPackagesProxyToken authenticates against the packages proxy, raw.
 	RegistryPackagesProxyToken []byte
 	// Platform is what the platform puts on every node bashible configures, and what
@@ -124,6 +128,9 @@ type sourceReader struct {
 	// once per image. Nil until the first use, so the zero sourceReader the tests
 	// build keeps working.
 	rootHash *rootHashResolver
+	// nodeletVersion resolves the OCI "nodelet" label for the active nodelet and
+	// nodelet-sysext digests, once per digest.
+	nodeletVersion *nodeletVersionResolver
 }
 
 // readClusterInputs collects the common inputs for immutable nodes. A failed
@@ -455,6 +462,7 @@ func (s *sourceReader) readReleaseImages(ctx context.Context, in *clusterInputs)
 	if err != nil {
 		return err
 	}
+	in.NodeletVersion = s.nodeletVersions().known(in.SysextDigests[nodeletExtension])
 
 	in.RegistryPackagesProxyToken, err = s.readPackagesProxyToken(ctx)
 	if err != nil {
@@ -518,6 +526,15 @@ func (s *sourceReader) rootHashes() *rootHashResolver {
 		s.rootHash = newRootHashResolver()
 	}
 	return s.rootHash
+}
+
+// nodeletVersions is the OCI version label resolver, built on first use so a
+// zero sourceReader in tests keeps working without Setup.
+func (s *sourceReader) nodeletVersions() *nodeletVersionResolver {
+	if s.nodeletVersion == nil {
+		s.nodeletVersion = newNodeletVersionResolver()
+	}
+	return s.nodeletVersion
 }
 
 // readRegistry describes the cluster's registry: the spec a node needs to reach

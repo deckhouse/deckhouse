@@ -83,7 +83,7 @@ func renderSpecForNodeWithMeta(ng *v1.NodeGroup, node *corev1.Node, existing *in
 		OSImage:              in.OSImage,
 		APIServerEndpoints:   in.APIServerEndpoints,
 		InternalNetworkCIDRs: in.InternalNetworkCIDRs,
-		Extensions:           mergeExtensions(renderExtensions(in.SysextDigests), compiled.Extensions),
+		Extensions:           mergeExtensions(filterNodeletDowngrade(renderExtensions(in.SysextDigests), existing, in.NodeletVersion), compiled.Extensions),
 		StaticPods:           staticPods,
 		// A NodeGroup has no disk field; without a selector the boot path refuses
 		// outright ("neither device nor diskSelector set"). Only a new machine gets
