@@ -708,6 +708,26 @@ func applyModuleConfig(module *v1beta1.Module, config *v1alpha1.ModuleConfig) {
 	module.Spec.Settings = config.Spec.Settings
 	module.Spec.SettingsVersion = config.Spec.Version
 	module.Spec.Maintenance = config.Spec.Maintenance
+
+	if module.Name == "control-plane-manager" {
+		module.Spec.Settings = migrateControlPlaneManagerSettings(config.Spec.Settings)
+	}
+}
+
+// The kube-apiserver template always enables these two plugins. Older configs could also list them as additional plugins.
+func migrateControlPlaneManagerSettings(fields *v1alpha1.MappedFields) *v1alpha1.MappedFields {
+	settings := fields.GetMap()
+	apiserver, _ := settings["apiserver"].(map[string]any)
+	plugins, _ := apiserver["admissionPlugins"].([]any)
+	additional := slices.DeleteFunc(plugins, func(plugin any) bool {
+		return plugin == "PodNodeSelector" || plugin == "PodTolerationRestriction"
+	})
+	if len(additional) == len(plugins) {
+		return fields
+	}
+
+	apiserver["admissionPlugins"] = additional
+	return v1alpha1.MakeMappedFields(settings)
 }
 
 // deleteUnresolvableModules deletes the modules the old module stack left without a package: no

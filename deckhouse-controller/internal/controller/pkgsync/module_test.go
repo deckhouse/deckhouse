@@ -316,6 +316,62 @@ func TestMissingEmbeddedModule(t *testing.T) {
 	}
 }
 
+func TestSyncControlPlaneManagerAdmissionPlugins(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		module   string
+		settings string
+		want     string
+	}{
+		{
+			name:   "drops every occurrence of the always enabled plugins and keeps the remaining order",
+			module: "control-plane-manager",
+			settings: `{"apiserver":{"bindToWildcard":true,"admissionPlugins":[
+				"PodNodeSelector","NamespaceAutoProvision","PodTolerationRestriction","AlwaysPullImages","PodNodeSelector"
+			]},"kubernetesVersion":"1.35"}`,
+			want: `{"apiserver":{"bindToWildcard":true,"admissionPlugins":["NamespaceAutoProvision","AlwaysPullImages"]},"kubernetesVersion":"1.35"}`,
+		},
+		{
+			name:     "only always enabled plugins leave an empty list",
+			module:   "control-plane-manager",
+			settings: `{"apiserver":{"admissionPlugins":["PodTolerationRestriction","PodNodeSelector"]}}`,
+			want:     `{"apiserver":{"admissionPlugins":[]}}`,
+		},
+		{
+			name:     "an absent list stays absent",
+			module:   "control-plane-manager",
+			settings: `{"apiserver":{"bindToWildcard":true}}`,
+			want:     `{"apiserver":{"bindToWildcard":true}}`,
+		},
+		{
+			name:     "another module keeps the same settings",
+			module:   "echo",
+			settings: `{"apiserver":{"admissionPlugins":["PodNodeSelector","PodTolerationRestriction"]}}`,
+			want:     `{"apiserver":{"admissionPlugins":["PodNodeSelector","PodTolerationRestriction"]}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeModuleYAML(t, filepath.Join(dir, "040-"+tc.module), "name: "+tc.module+"\n")
+			config := testModuleConfig(tc.module)
+			config.Spec.Version = 3
+			config.Spec.Settings = &v1alpha1.MappedFields{Raw: []byte(tc.settings)}
+
+			s, cl := newTestSyncer(t, "v1.79.0", dir, config)
+			require.NoError(t, s.sync(t.Context()))
+
+			module := getModule(t, cl, tc.module)
+			assert.Equal(t, config.Spec.Version, module.Spec.SettingsVersion)
+			require.NotNil(t, module.Spec.Settings)
+			assert.JSONEq(t, tc.want, string(module.Spec.Settings.Raw))
+			assert.JSONEq(t, tc.settings, string(getModuleConfig(t, cl, tc.module).Spec.Settings.Raw))
+
+			require.NoError(t, s.sync(t.Context()))
+			assert.Equal(t, module.ResourceVersion, getModule(t, cl, tc.module).ResourceVersion)
+		})
+	}
+}
+
 func TestSyncModulesFromModuleConfig(t *testing.T) {
 	ctx := context.Background()
 
