@@ -31,3 +31,11 @@ The check runs only when the module passes `--enable-gateway-api=true`, that is,
 serves the Gateway API CRDs; without them the patch changes nothing.
 The health endpoint of the controller starts after this check, so the Deployment carries a startup
 probe long enough for the whole retry period.
+
+### 004-validate-listener-options-before-bind.patch
+
+Applies listener options before opening the metrics socket. If the TLS version or cipher suites
+are invalid, the controller returns the configuration error without leaving a socket open.
+A regression test checks that option errors take precedence over network errors.
+
+Remove this patch once the bundled cert-manager includes [upstream PR #9858](https://github.com/cert-manager/cert-manager/pull/9858).

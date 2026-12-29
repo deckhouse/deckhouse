@@ -1,0 +1,90 @@
+diff --git a/pkg/server/listener.go b/pkg/server/listener.go
+index be953b1..30eb8af 100644
+--- a/pkg/server/listener.go
++++ b/pkg/server/listener.go
+@@ -42,24 +42,24 @@
+ func Listen(ctx context.Context, network, addr string, options ...ListenerOption) (net.Listener, error) {
+-	// Create the base listener on the configured network and address
+-	lc := net.ListenConfig{}
+-	listener, err := lc.Listen(ctx, network, addr)
+-	if err != nil {
+-		return nil, err
+-	}
+-
+-	// Apply the options, these configure the TLS options
+-	config := ListenerConfig{}
+-	for _, option := range options {
+-		if err := option(&config); err != nil {
+-			return nil, err
+-		}
+-	}
+-
+-	// If the options have enabled TLS we wrap the original listener with
+-	// a TLS listener
+-	if config.TLSEnabled {
+-		listener = tls.NewListener(listener, &config.TLSConfig)
+-	}
+-
+-	return listener, nil
++	// Apply options before opening a socket so an option error cannot leak the listener.
++	config := ListenerConfig{}
++	for _, option := range options {
++		if err := option(&config); err != nil {
++			return nil, err
++		}
++	}
++
++	// Create the base listener on the configured network and address
++	lc := net.ListenConfig{}
++	listener, err := lc.Listen(ctx, network, addr)
++	if err != nil {
++		return nil, err
++	}
++
++	// If the options have enabled TLS we wrap the original listener with
++	// a TLS listener
++	if config.TLSEnabled {
++		listener = tls.NewListener(listener, &config.TLSConfig)
++	}
++
++	return listener, nil
+ }
+diff --git a/pkg/server/listener_test.go b/pkg/server/listener_test.go
+new file mode 100644
+index 0000000..5fd0a72
+--- /dev/null
++++ b/pkg/server/listener_test.go
+@@ -0,0 +1,33 @@
++/*
++Copyright 2026 The cert-manager Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package server
++
++import (
++	"errors"
++	"testing"
++)
++
++func TestListenAppliesOptionsBeforeBinding(t *testing.T) {
++	want := errors.New("invalid listener configuration")
++	fail := func(*ListenerConfig) error { return want }
++
++	// An invalid network makes any attempt to listen return a different error.
++	_, err := Listen(t.Context(), "invalid-network", "", fail)
++	if !errors.Is(err, want) {
++		t.Fatalf("Listen() error = %v, want %v", err, want)
++	}
++}
