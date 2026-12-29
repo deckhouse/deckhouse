@@ -194,7 +194,7 @@ func TestAnEngineNodeIsRenderedWhileAPlatformPackageIsMissing(t *testing.T) {
 	raw, err := json.Marshal(digests)
 	require.NoError(t, err)
 	sysext := ner("sds-drbd", deckhousev1alpha1.NodeExtensionRequestSpec{
-		Extension: deckhousev1alpha1.NodeExtension{Name: "drbd", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
+		Extension: &deckhousev1alpha1.NodeExtension{Name: "drbd", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
 	})
 	cluster := mutableCluster(t, string(raw), &sysext,
 		dnsService(kubeDNSServiceName, "kube-dns", "10.0.0.10"),

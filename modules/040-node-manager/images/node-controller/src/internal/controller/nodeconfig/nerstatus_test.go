@@ -80,7 +80,7 @@ func kindedRequest(name, digest string, kind deckhousev1alpha1.ExtensionKind) *d
 	return &deckhousev1alpha1.NodeExtensionRequest{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: deckhousev1alpha1.NodeExtensionRequestSpec{
-			Extension: deckhousev1alpha1.NodeExtension{Name: name, Digest: digest, Kind: kind},
+			Extension: &deckhousev1alpha1.NodeExtension{Name: name, Digest: digest, Kind: kind},
 		},
 	}
 }

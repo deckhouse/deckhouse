@@ -27,7 +27,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
-	deckhousev1alpha1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha1"
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
 )
 
@@ -88,15 +87,35 @@ func (s *sourceReader) readMutableInputs(ctx context.Context) (clusterInputs, er
 	if err != nil {
 		return in, fmt.Errorf("read the extension requests: %w", err)
 	}
+	in.RawNERs = ners
 	in.NodeExtensions, in.NodeExtensionConflicts = settleNERs(ners, in.Platform.Extensions)
+
+	ngers, err := s.readNodeGroupExtensionRequests(ctx)
+	if err != nil {
+		return in, fmt.Errorf("read the group extension requests: %w", err)
+	}
+	in.RawNGERs = ngers
 	return in, nil
 }
 
-// renderMutableSpec is the document of a node bashible configures: the platform's
-// part comes from its document, and the requests add the static pods and the registry
-// packages they ask this node for.
+// renderMutableSpec is the document of a node bashible configures without an
+// existing NodeConfig snapshot (e.g. bootstrap template rendering and tests).
 func renderMutableSpec(node *corev1.Node, ngName string, in clusterInputs) internalv1alpha1.NodeSpec {
-	requested, _ := nodeExtensions(in, deckhousev1alpha1.ExtensionKindPackage, node, ngName)
+	ng := &v1.NodeGroup{}
+	ng.Name = ngName
+	return renderMutableSpecForNode(ng, node, nil, in)
+}
+
+// renderMutableSpecForNode is the document of a node bashible configures: the
+// platform's part comes from its document, and the requests add the static pods
+// and the registry packages they ask this node for.
+func renderMutableSpecForNode(ng *v1.NodeGroup, node *corev1.Node, existing *internalv1alpha1.NodeConfig, in clusterInputs) internalv1alpha1.NodeSpec {
+	spec, _ := renderMutableSpecForNodeWithMeta(ng, node, existing, in)
+	return spec
+}
+
+func renderMutableSpecForNodeWithMeta(ng *v1.NodeGroup, node *corev1.Node, existing *internalv1alpha1.NodeConfig, in clusterInputs) (internalv1alpha1.NodeSpec, bool) {
+	compiled := compileNodePatches(ng, node, existing, in, in.Platform.Extensions)
 	return internalv1alpha1.NodeSpec{
 		SystemType:            internalv1alpha1.SystemTypeGenericOS,
 		NodeName:              node.Name,
@@ -105,9 +124,9 @@ func renderMutableSpec(node *corev1.Node, ngName string, in clusterInputs) inter
 		// The address and the routes alone, whoever owns registry.d: see mutableNodeRegistry.
 		Registry:     mutableNodeRegistry(in),
 		FeatureGates: maps.Clone(in.Platform.FeatureGates),
-		StaticPods:   mergeStaticPods(in.Platform.StaticPods, nodeStaticPods(in.NodeStaticPodRequests, in.NodeStaticPodRequestsRejected, ngName)),
-		Extensions:   mergeExtensions(in.Platform.Extensions, requested),
-	}
+		StaticPods:   mergeStaticPods(in.Platform.StaticPods, nodeStaticPods(in.NodeStaticPodRequests, in.NodeStaticPodRequestsRejected, ng.Name)),
+		Extensions:   mergeExtensions(in.Platform.Extensions, compiled.Extensions),
+	}, compiled.HasPatchV1Content
 }
 
 // mergeStaticPods puts the platform's pods first and adds the requested ones; a platform
@@ -130,7 +149,7 @@ func RenderMutableSpec(ctx context.Context, reader client.Reader, ng *v1.NodeGro
 	if err != nil {
 		return internalv1alpha1.NodeSpec{}, fmt.Errorf("read the inputs of a bashible node: %w", err)
 	}
-	spec := renderMutableSpec(registeringNode(ng, ""), ng.Name, in)
+	spec := renderMutableSpecForNode(ng, registeringNode(ng, ""), nil, in)
 	spec.SystemType = publishedSystemType(spec, nil)
 	return spec, nil
 }

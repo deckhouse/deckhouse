@@ -77,14 +77,26 @@ func (r *Reconciler) reconcileNERStatuses(ctx context.Context, logger logr.Logge
 		return nil
 	}
 
+	// Only legacy NERs are processed by this path; per-node NERs (spec.nodeName != "")
+	// are handled alongside NodeGroupExtensionRequests in reconcilePatchStatuses.
+	var legacyNERs []deckhousev1alpha1.NodeExtensionRequest
+	for i := range ners.Items {
+		if !ners.Items[i].Spec.IsPerNode() {
+			legacyNERs = append(legacyNERs, ners.Items[i])
+		}
+	}
+	if len(legacyNERs) == 0 {
+		return nil
+	}
+
 	// Only a registry package contends with the platform's packages, so the release is
 	// read for those alone, and a release that cannot be read holds back their status only.
 	var platform []internalv1alpha1.Extension
 	var platformErr error
-	if slices.ContainsFunc(ners.Items, isPackageRequest) {
+	if slices.ContainsFunc(legacyNERs, isPackageRequest) {
 		platform, platformErr = r.platformPackages(ctx)
 	}
-	_, conflicts := settleNERs(ners.Items, platform)
+	_, conflicts := settleNERs(legacyNERs, platform)
 	immutable, mutable, err := r.nodeGroupNames(ctx)
 	if err != nil {
 		return err
@@ -93,9 +105,11 @@ func (r *Reconciler) reconcileNERStatuses(ctx context.Context, logger logr.Logge
 	// What the nodes made of these requests. Nothing is published without it:
 	// counts absent read as counts zero, so a transient read failure would turn
 	// "50 nodes refused it" into a clean Ready and lose the reason with it.
-	digests := make(map[string]string, len(ners.Items))
-	for i := range ners.Items {
-		digests[ners.Items[i].Name] = ners.Items[i].Spec.Extension.Digest
+	digests := make(map[string]string, len(legacyNERs))
+	for i := range legacyNERs {
+		if legacyNERs[i].Spec.Extension != nil {
+			digests[legacyNERs[i].Name] = legacyNERs[i].Spec.Extension.Digest
+		}
 	}
 	f, err := r.readFleet(ctx, p)
 	if err != nil {
@@ -109,8 +123,8 @@ func (r *Reconciler) reconcileNERStatuses(ctx context.Context, logger logr.Logge
 		return fmt.Errorf("list Nodes for the NodeExtensionRequest counts: %w", err)
 	}
 
-	for i := range ners.Items {
-		ner := &ners.Items[i]
+	for i := range legacyNERs {
+		ner := &legacyNERs[i]
 		if platformErr != nil && isPackageRequest(*ner) {
 			continue
 		}
@@ -123,7 +137,7 @@ func (r *Reconciler) reconcileNERStatuses(ctx context.Context, logger logr.Logge
 }
 
 func isPackageRequest(ner deckhousev1alpha1.NodeExtensionRequest) bool {
-	return ner.Spec.Extension.Kind == deckhousev1alpha1.ExtensionKindPackage
+	return ner.Spec.Extension != nil && ner.Spec.Extension.Kind == deckhousev1alpha1.ExtensionKindPackage
 }
 
 // platformPackages reads the packages the platform document of this release installs.
@@ -178,6 +192,9 @@ func nerReachOf(ner *deckhousev1alpha1.NodeExtensionRequest, immutable, mutable 
 	engine := matchedNodeGroups(named, immutable)
 	bashible := matchedNodeGroups(named, mutable)
 	reach := nerReach{selected: slices.Concat(engine, bashible), missing: missingNodeGroups(named, immutable, mutable)}
+	if ner.Spec.Extension == nil {
+		return reach
+	}
 	switch ner.Spec.Extension.Kind {
 	case deckhousev1alpha1.ExtensionKindSystemExtension:
 		reach.targets = engine
@@ -213,7 +230,11 @@ func (r *Reconciler) updateNERStatus(ctx context.Context, ner *deckhousev1alpha1
 
 	accepted := nerAccepted(ner, conflicts, reach)
 	pending := pendingNodes(f, matched, outcome, func(config *internalv1alpha1.NodeConfig) string {
-		return pendingReason(f, config, carriesNER(config, ner), nerHeld(config, ner.Spec.Extension))
+		var ext deckhousev1alpha1.NodeExtension
+		if ner.Spec.Extension != nil {
+			ext = *ner.Spec.Extension
+		}
+		return pendingReason(f, config, carriesNER(config, ner), nerHeld(config, ext))
 	})
 	// A refusal here reached no node, so nobody is late with an answer.
 	if accepted.Status != metav1.ConditionTrue {
@@ -240,7 +261,11 @@ func nerAccepted(ner *deckhousev1alpha1.NodeExtensionRequest, conflicts map[stri
 	if reason == "" {
 		cond.Status = metav1.ConditionTrue
 		reason = reasonAccepted
-		message = strings.Join(append([]string{fmt.Sprintf("the %s is accepted", kindWords(ner.Spec.Extension.Kind))}, reach.refused...), ". ")
+		var kind deckhousev1alpha1.ExtensionKind
+		if ner.Spec.Extension != nil {
+			kind = ner.Spec.Extension.Kind
+		}
+		message = strings.Join(append([]string{fmt.Sprintf("the %s is accepted", kindWords(kind))}, reach.refused...), ". ")
 	}
 	cond.Reason, cond.Message = reason, nodecommon.Truncate(message, maxConditionMessage)
 	return cond
@@ -250,7 +275,10 @@ func nerAccepted(ner *deckhousev1alpha1.NodeExtensionRequest, conflicts map[stri
 // the nodes that refused it, pending the ones still owing an answer.
 func nerReady(ner *deckhousev1alpha1.NodeExtensionRequest, accepted metav1.Condition, status *deckhousev1alpha1.NodeExtensionRequestStatus, reach nerReach, nodes []corev1.Node, refusal, pending string) metav1.Condition {
 	cond := metav1.Condition{Type: readyConditionType, ObservedGeneration: ner.Generation, Status: metav1.ConditionFalse}
-	ext := ner.Spec.Extension
+	var ext deckhousev1alpha1.NodeExtension
+	if ner.Spec.Extension != nil {
+		ext = *ner.Spec.Extension
+	}
 	switch {
 	case accepted.Status != metav1.ConditionTrue:
 		cond.Reason, cond.Message = reasonNotAccepted, "the request is not accepted: "+accepted.Reason

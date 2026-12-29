@@ -542,6 +542,7 @@ read:
     - deckhouse.io/instances
     - deckhouse.io/keepalivedinstances
     - deckhouse.io/nodeextensionrequests
+    - deckhouse.io/nodegroupextensionrequests
     - deckhouse.io/nodegroupoperations
     - deckhouse.io/nodegroups
     - deckhouse.io/nodeoperations
@@ -797,7 +798,6 @@ write:
     - deckhouse.io/hubblemonitoringconfigs
     - deckhouse.io/instances
     - deckhouse.io/keepalivedinstances
-    - deckhouse.io/nodeextensionrequests
     - deckhouse.io/nodegroups
     - extensions.istio.io/wasmplugins
     - extensions/daemonsets
@@ -913,6 +913,8 @@ write:
     - deckhouse.io/ingressistiocontrollers
     - deckhouse.io/istiofederations
     - deckhouse.io/istiomulticlusters
+    - deckhouse.io/nodeextensionrequests
+    - deckhouse.io/nodegroupextensionrequests
     - deckhouse.io/openstackinstanceclasses
     - deckhouse.io/operationpolicies
     - deckhouse.io/projectnamespaces

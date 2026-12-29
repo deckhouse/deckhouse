@@ -19,7 +19,7 @@ rules:
 # Access level: ClusterAdmin.
 # Includes User, PrivilegedUser, Editor, Admin, and ClusterEditor permissions.
 # Full access:
-# - node-manager deckhouse.io resources (instances, nodegroups, nodegroupconfigurations, nodeusers, sshcredentials, staticinstances, nodeextensionrequests)
+# - node-manager deckhouse.io resources (instances, nodegroups, nodegroupconfigurations, nodeusers, sshcredentials, staticinstances, nodeextensionrequests, nodegroupextensionrequests)
 # Read access:
 # - Node Feature Discovery resources
 # - nodestaticpodrequests
@@ -51,6 +51,7 @@ rules:
   - staticinstances
   - containerdintegritypolicies
   - nodeextensionrequests
+  - nodegroupextensionrequests
   verbs:
   - get
   - list
@@ -116,7 +117,7 @@ rules:
 ---
 # Access level: ClusterEditor.
 # Includes User, PrivilegedUser, Editor, and Admin permissions.
-# Adds write access to public node-manager resources (instances, nodegroups, nodegroupconfigurations, staticinstances, nodeextensionrequests).
+# Adds write access to public node-manager resources (instances, nodegroups, nodegroupconfigurations, staticinstances).
 # Adds read access to nodegroupconfigurations and staticinstances.
 # Adds update and patch access to Kubernetes Node resources.
 # Allowed public resource verbs: create, update, patch, delete, deletecollection.
@@ -152,7 +153,6 @@ rules:
   - nodegroups
   - nodegroupconfigurations
   - staticinstances
-  - nodeextensionrequests
   verbs:
   - create
   - update
@@ -225,7 +225,7 @@ rules: []
 ---
 # Access level: User.
 # Read access:
-# - public node-manager resources (instances, nodegroups, nodegroupoperations, nodeoperations, nodeextensionrequests)
+# - public node-manager resources (instances, nodegroups, nodegroupoperations, nodeoperations, nodeextensionrequests, nodegroupextensionrequests)
 # - fencing resources (fencingfailednodestates, fencingslaprofiles)
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -243,6 +243,7 @@ rules:
   - nodegroupoperations
   - nodeoperations
   - nodeextensionrequests
+  - nodegroupextensionrequests
   verbs:
   - get
   - list

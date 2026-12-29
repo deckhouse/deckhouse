@@ -541,7 +541,7 @@ func TestTheShippedCRDDefaultsNothing(t *testing.T) {
 			}
 		}
 	}
-	walk("", nodeConfigCRDSchema(t))
+	walk(".properties.spec", crdField(t, nodeConfigCRDSchema(t), "spec"))
 	require.Empty(t, defaults)
 }
 

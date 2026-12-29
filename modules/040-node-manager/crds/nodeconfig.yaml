@@ -107,6 +107,230 @@ spec:
                     pattern: ^[^[:space:]]+$
                     type: string
                 type: object
+              extensionMounts:
+                description: |-
+                  Cluster-managed directory bind-mounts projected from NodeGroupExtensionRequest
+                  and NodeExtensionRequest. Kept separate from `spec.storage` so machine-owned
+                  storage remains untouched by cluster Server-Side Apply.
+                items:
+                  description: |-
+                    ExtensionMount is a cluster-managed directory bind-mount projected from a
+                    NodeGroupExtensionRequest or NodeExtensionRequest.
+                  properties:
+                    bindTo:
+                      description: Mount target path on the host filesystem.
+                      maxLength: 1024
+                      pattern: ^/[A-Za-z0-9._/-]+$
+                      type: string
+                    directory:
+                      description: Directory on the writable data partition (under
+                        /var) bind-mounted onto bindTo.
+                      maxLength: 1024
+                      pattern: ^/var(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$
+                      type: string
+                    mode:
+                      description: |-
+                        Optional octal permissions for a directory created by the agent (world-writable
+                        modes such as 0777 are rejected).
+                      pattern: ^0[0-7]{2}[0145]$
+                      type: string
+                    name:
+                      description: Name identifies the mount entry (DNS label, at
+                        most 16 characters).
+                      maxLength: 16
+                      minLength: 1
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    requestedBy:
+                      description: Object that requested this mount.
+                      properties:
+                        kind:
+                          description: Kind of the object.
+                          enum:
+                          - NodeExtensionRequest
+                          - NodeGroupExtensionRequest
+                          - NodeStaticPodRequest
+                          - RegistryUpstream
+                          - ModuleSource
+                          type: string
+                        name:
+                          description: Name of the object.
+                          maxLength: 253
+                          minLength: 1
+                          pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                          type: string
+                      required:
+                      - kind
+                      - name
+                      type: object
+                    state:
+                      description: |-
+                        Desired lifecycle state of this mount. `Absent` triggers clean unmount before
+                        the entry is removed from spec.
+                      enum:
+                      - Present
+                      - Absent
+                      type: string
+                  required:
+                  - bindTo
+                  - directory
+                  - name
+                  - requestedBy
+                  - state
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              extensionNetwork:
+                description: |-
+                  Cluster-managed VLAN and L3 network overlays projected from
+                  NodeGroupExtensionRequest and NodeExtensionRequest. Kept separate from
+                  `spec.network` so machine-owned networking remains untouched by cluster SSA.
+                properties:
+                  interfaces:
+                    description: Cluster-managed VLAN interfaces, keyed by name.
+                    items:
+                      description: ExtensionNetworkInterface describes one cluster-managed
+                        VLAN interface.
+                      properties:
+                        addresses:
+                          description: Static IPv4 CIDR addresses (set only from per-node
+                            NodeExtensionRequest).
+                          items:
+                            maxLength: 43
+                            type: string
+                          maxItems: 16
+                          type: array
+                          x-kubernetes-validations:
+                          - message: interface addresses must be in CIDR notation
+                            rule: self.all(address, isCIDR(address))
+                        dhcp4:
+                          description: Enables DHCPv4 on this overlay VLAN with UseRoutes=no
+                            and UseDNS=no.
+                          type: boolean
+                        mtu:
+                          description: MTU in bytes.
+                          format: int32
+                          maximum: 65535
+                          minimum: 1
+                          type: integer
+                        name:
+                          description: Virtual link name (at most 15 bytes).
+                          maxLength: 15
+                          minLength: 1
+                          type: string
+                        requestedBy:
+                          description: Object that requested this interface.
+                          properties:
+                            kind:
+                              description: Kind of the object.
+                              enum:
+                              - NodeExtensionRequest
+                              - NodeGroupExtensionRequest
+                              - NodeStaticPodRequest
+                              - RegistryUpstream
+                              - ModuleSource
+                              type: string
+                            name:
+                              description: Name of the object.
+                              maxLength: 253
+                              minLength: 1
+                              pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                              type: string
+                          required:
+                          - kind
+                          - name
+                          type: object
+                        routes:
+                          description: Static routes for this interface.
+                          items:
+                            description: Route is a static route.
+                            properties:
+                              gateway:
+                                description: Gateway IP address.
+                                maxLength: 45
+                                type: string
+                                x-kubernetes-validations:
+                                - message: the gateway must be an IP address
+                                  rule: isIP(self)
+                              metric:
+                                description: |-
+                                  Route metric (priority in the routing table). Lower values take precedence.
+                                  When unset, systemd-networkd uses its default (0 for static routes).
+                                format: int32
+                                maximum: 4294967295
+                                minimum: 0
+                                type: integer
+                              name:
+                                description: Label for the route. It does not change
+                                  how the route is applied.
+                                maxLength: 253
+                                type: string
+                              networks:
+                                description: Destination networks in CIDR notation.
+                                  An empty list selects the default route for the
+                                  gateway's address family.
+                                items:
+                                  maxLength: 43
+                                  type: string
+                                maxItems: 16
+                                type: array
+                                x-kubernetes-validations:
+                                - message: route networks must be in CIDR notation
+                                  rule: self.all(network, isCIDR(network))
+                            type: object
+                            x-kubernetes-validations:
+                            - message: a default route requires a gateway
+                              rule: (has(self.networks) && size(self.networks) > 0)
+                                || has(self.gateway)
+                          maxItems: 64
+                          type: array
+                        state:
+                          description: Desired lifecycle state of this interface.
+                            `Absent` triggers clean teardown.
+                          enum:
+                          - Present
+                          - Absent
+                          type: string
+                        vlan:
+                          description: 802.1Q VLAN configuration referencing an existing
+                            machine parent interface.
+                          properties:
+                            id:
+                              description: VLAN tag.
+                              format: int32
+                              maximum: 4094
+                              minimum: 1
+                              type: integer
+                            link:
+                              description: Name of the physical port or bond carrying
+                                this VLAN.
+                              maxLength: 253
+                              type: string
+                          required:
+                          - id
+                          - link
+                          type: object
+                      required:
+                      - name
+                      - requestedBy
+                      - state
+                      - vlan
+                      type: object
+                      x-kubernetes-validations:
+                      - message: extension network interface names must be valid virtual
+                          link names of at most 15 bytes
+                        rule: size(bytes(self.name)) <= 15 && !(self.name in ['.',
+                          '..', 'all', 'default']) && !self.name.startsWith('!') &&
+                          !self.name.matches('^[+]?[0-9]+$') && self.name.matches(r'^[!#$&()+,.0-9;->@-Z\x5d-\x7e-]+$')
+                    maxItems: 16
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                type: object
               extensions:
                 description: |-
                   Extensions the node installs, each pinned by digest.
@@ -153,6 +377,7 @@ spec:
                           description: Kind of the object.
                           enum:
                           - NodeExtensionRequest
+                          - NodeGroupExtensionRequest
                           - NodeStaticPodRequest
                           - RegistryUpstream
                           - ModuleSource
@@ -210,6 +435,18 @@ spec:
               kernel:
                 description: Kernel holds sysctl settings and kernel modules to load.
                 properties:
+                  moduleOrder:
+                    description: |-
+                      Canonical load order of `modules`, keyed by canonical module name (`-` == `_`).
+                      When set, the node loads modules in this exact sequence instead of the
+                      map-merged order of `modules`.
+                    items:
+                      maxLength: 64
+                      minLength: 1
+                      type: string
+                    maxItems: 64
+                    type: array
+                    x-kubernetes-list-type: atomic
                   modules:
                     description: |-
                       Kernel modules to load, in this order.
@@ -584,6 +821,14 @@ spec:
                                 x-kubernetes-validations:
                                 - message: the gateway must be an IP address
                                   rule: isIP(self)
+                              metric:
+                                description: |-
+                                  Route metric (priority in the routing table). Lower values take precedence.
+                                  When unset, systemd-networkd uses its default (0 for static routes).
+                                format: int32
+                                maximum: 4294967295
+                                minimum: 0
+                                type: integer
                               name:
                                 description: Label for the route. It does not change
                                   how the route is applied.
@@ -842,6 +1087,7 @@ spec:
                               description: Kind of the object.
                               enum:
                               - NodeExtensionRequest
+                              - NodeGroupExtensionRequest
                               - NodeStaticPodRequest
                               - RegistryUpstream
                               - ModuleSource
@@ -1039,6 +1285,7 @@ spec:
                           description: Kind of the object.
                           enum:
                           - NodeExtensionRequest
+                          - NodeGroupExtensionRequest
                           - NodeStaticPodRequest
                           - RegistryUpstream
                           - ModuleSource
@@ -1173,9 +1420,12 @@ spec:
                             /etc/iscsi is writable and survives a reboot. It is created when missing;
                             nothing is formatted. Requires bindTo.
 
-                            The image must have an empty directory at bindTo: no mount point can be
-                            created on the read-only root, so an entry whose bindTo is missing is
-                            skipped. When bindTo is a symbolic link to this directory, which is how
+                            The agent creates missing targets under an existing directory. On a
+                            read-only image it uses a read-only overlay on that directory, never
+                            on / or over existing mounts. Specify sibling targets together.
+                            It does not create paths through symlinks or under /usr, /opt, /dev,
+                            /proc, /sys, /run, /boot or /config.
+                            When bindTo is a symbolic link to this directory, which is how
                             the image made such a path writable before, the entry is satisfied as it
                             is and nothing is mounted.
                           maxLength: 1024
@@ -1371,7 +1621,8 @@ spec:
             - message: a GenericOS node takes only nodeName, featureGates, apiServerEndpoints,
                 registryPackagesProxy, registry, extensions and staticPods
               rule: self.systemType in ['Immutable', 'DeckhouseEngine'] || !(has(self.osImage)
-                || has(self.storage) || has(self.kernel) || has(self.network) || has(self.kubelet)
+                || has(self.storage) || has(self.extensionMounts) || has(self.kernel)
+                || has(self.network) || has(self.extensionNetwork) || has(self.kubelet)
                 || has(self.containerRuntime) || has(self.updatePolicy) || has(self.statusToken)
                 || has(self.internalNetworkCIDRs))
           status:
@@ -1381,6 +1632,14 @@ spec:
               agent:
                 description: Node agent build that wrote this status.
                 properties:
+                  capabilities:
+                    description: Capabilities advertised by this node agent build.
+                    items:
+                      maxLength: 64
+                      type: string
+                    maxItems: 32
+                    type: array
+                    x-kubernetes-list-type: set
                   version:
                     description: Build version of the node agent.
                     type: string
@@ -1489,6 +1748,10 @@ spec:
 
                     - `StaticPodFailed` (`StaticPodsReady`): A static pod manifest is not written or
                       not removed. The `staticPods` entry gives the cause.
+                    - `UnsupportedSysctl` (`SysctlApplied`): One or more configured sysctl keys do
+                      not exist in `/proc/sys` after loading kernel modules, or are rejected.
+                    - `CleanupPending` (`MountsReady`): One or more `Absent` mounts are still busy
+                      (`EBUSY`) and waiting for consumers to release them before clean unmount.
                     - `OSImageRolledBack` (`OSImageUpToDate`): The node rolled back from the image or
                       refused it before. The image is not tried again.
                     - `OSImageRejected` (`OSImageUpToDate`): The kernel refused the root hash
@@ -1505,8 +1768,9 @@ spec:
                     Waits of `OSImageUpToDate` are published with the reason `Pending`, and the
                     message tells them apart:
 
-                    - `OSImageBaselineUnknown`: The node has no record of the image it runs and cannot
-                      update it until it is reinstalled.
+                    - `OSImageBaselineUnknown` (legacy): Older nodelet builds emitted this when
+                      `/config/os-digest` was absent. Current operation-only builds proceed without
+                      it and record `/config/os-digest` on the first `UpgradeEngine` trial confirmation.
                     - `OSImageUpdateDeferred`: The update waits for the update window.
                     - `OSImageStaged`, `OSImageOnTrial`: The node reboots into the new image or waits
                       for its subsystems before it confirms the image.
@@ -1521,6 +1785,7 @@ spec:
                       format: date-time
                       type: string
                     message:
+                      default: ""
                       description: |-
                         message is a human readable message indicating details about the transition.
                         This may be an empty string.
@@ -1559,7 +1824,6 @@ spec:
                       type: string
                   required:
                   - lastTransitionTime
-                  - message
                   - reason
                   - status
                   - type
@@ -1647,6 +1911,38 @@ spec:
                 items:
                   type: string
                 type: array
+              kernelModules:
+                description: |-
+                  KernelModules reports each module checked this pass, independently of
+                  the extension that supplied it. Empty if loading was not attempted.
+                items:
+                  description: KernelModuleStatus describes one module in spec.kernel.modules.
+                  properties:
+                    loaded:
+                      description: Loaded is true for a previously loaded module or
+                        a successful insmod.
+                      type: boolean
+                    message:
+                      description: Message describes why the module could not be loaded.
+                      type: string
+                    name:
+                      description: Name is the module name as requested in the spec.
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        ObservedGeneration identifies the spec actually checked, including
+                        unsuccessful attempts that did not advance appliedGeneration.
+                      format: int64
+                      type: integer
+                  required:
+                  - loaded
+                  - name
+                  - observedGeneration
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               lastReconcileTime:
                 description: |-
                   LastReconcileTime is when the node last finished a reconcile pass — the
@@ -1662,6 +1958,45 @@ spec:
                   subresource, which nodes are not granted.
                 type: string
                 x-kubernetes-sensitive-data: true
+              mounts:
+                description: Mounts reports each cluster-managed extension mount checked
+                  this pass.
+                items:
+                  description: MountStatus describes one extension mount checked during
+                    a reconcile pass.
+                  properties:
+                    message:
+                      description: Message describes the error or wait cause.
+                      type: string
+                    name:
+                      description: Name is the extension mount name.
+                      type: string
+                    observedGeneration:
+                      description: ObservedGeneration identifies the spec actually
+                        checked.
+                      format: int64
+                      type: integer
+                    reason:
+                      description: Reason classifies Pending or Failed (e.g. CleanupPending,
+                        ForeignMount, ForbiddenPath).
+                      type: string
+                    state:
+                      description: State is Mounted, Removed, Pending or Failed.
+                      enum:
+                      - Mounted
+                      - Removed
+                      - Pending
+                      - Failed
+                      type: string
+                  required:
+                  - name
+                  - observedGeneration
+                  - state
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               network:
                 description: |-
                   Network is what the node resolved for itself: the interface it took its
@@ -1675,6 +2010,45 @@ spec:
                     description: ClusterInterface is the NIC the address was taken
                       from.
                     type: string
+                  interfaces:
+                    description: Interfaces reports the outcome of each cluster-managed
+                      extension network interface.
+                    items:
+                      description: NetworkInterfaceStatus describes one extension
+                        network interface checked during a pass.
+                      properties:
+                        message:
+                          description: Message describes the error or wait cause.
+                          type: string
+                        name:
+                          description: Name is the extension interface name.
+                          type: string
+                        observedGeneration:
+                          description: ObservedGeneration identifies the spec actually
+                            checked.
+                          format: int64
+                          type: integer
+                        reason:
+                          description: Reason classifies Pending or Failed (e.g. MachineInterfaceConflict,
+                            PrefixOverlap).
+                          type: string
+                        state:
+                          description: State is Configured, Removed, Pending or Failed.
+                          enum:
+                          - Configured
+                          - Removed
+                          - Pending
+                          - Failed
+                          type: string
+                      required:
+                      - name
+                      - observedGeneration
+                      - state
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
                 type: object
               observedGeneration:
                 description: |-
@@ -1785,6 +2159,41 @@ spec:
                   required:
                   - name
                   - state
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              sysctl:
+                description: Sysctl reports each configured non-platform sysctl key
+                  checked this pass.
+                items:
+                  description: SysctlStatus describes one sysctl key checked during
+                    a reconcile pass.
+                  properties:
+                    applied:
+                      description: Applied is true when the key holds the requested
+                        value.
+                      type: boolean
+                    message:
+                      description: Message describes why the key could not be applied.
+                      type: string
+                    name:
+                      description: Name is the dotted sysctl key.
+                      type: string
+                    observedGeneration:
+                      description: ObservedGeneration identifies the spec actually
+                        checked.
+                      format: int64
+                      type: integer
+                    reason:
+                      description: Reason classifies a failure (e.g. UnsupportedSysctl,
+                        ForbiddenSysctl).
+                      type: string
+                  required:
+                  - applied
+                  - name
+                  - observedGeneration
                   type: object
                 type: array
                 x-kubernetes-list-map-keys:

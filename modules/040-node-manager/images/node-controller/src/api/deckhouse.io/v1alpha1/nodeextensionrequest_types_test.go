@@ -102,6 +102,9 @@ func TestShippedNERCRDCarriesTheFrozenShape(t *testing.T) {
 	require.NotContains(t, crdField(t, russian, "spec", "extension")["properties"], "source")
 	require.Equal(t, []any{"name"}, crdField(t, schema, "spec", "extension", "kernelModules")["x-kubernetes-list-map-keys"])
 	require.Equal(t, []any{"Pending", "Ready", "Degraded"}, crdField(t, schema, "status", "phase")["enum"])
+	for _, field := range []string{"extension", "nodeGroupSelector", "nodeSelector"} {
+		require.Equal(t, true, crdField(t, schema, "spec", field)["x-doc-deprecated"], "spec.%s must be marked x-doc-deprecated", field)
+	}
 }
 
 const testExtensionDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

@@ -44,10 +44,11 @@ const (
 	NodeUserCRDFile       NodeManagerCRDFile = "nodeuser.yaml"
 	StaticInstanceCRDFile NodeManagerCRDFile = "staticinstance.yaml"
 
-	NodeConfigCRDFile           NodeManagerCRDFile = "nodeconfig.yaml"
-	NodeOperationCRDFile        NodeManagerCRDFile = "nodeoperation.yaml"
-	NodeExtensionRequestCRDFile NodeManagerCRDFile = "nodeextensionrequest.yaml"
-	NodeStaticPodRequestCRDFile NodeManagerCRDFile = "nodestaticpodrequest.yaml"
+	NodeConfigCRDFile                NodeManagerCRDFile = "nodeconfig.yaml"
+	NodeOperationCRDFile             NodeManagerCRDFile = "nodeoperation.yaml"
+	NodeExtensionRequestCRDFile      NodeManagerCRDFile = "nodeextensionrequest.yaml"
+	NodeGroupExtensionRequestCRDFile NodeManagerCRDFile = "nodegroupextensionrequest.yaml"
+	NodeStaticPodRequestCRDFile      NodeManagerCRDFile = "nodestaticpodrequest.yaml"
 	// Under crds/internal: nobody creates the Cluster API bootstrap objects by
 	// hand, so they are kept out of the documentation and installed by a hook.
 	NodeBootstrapConfigCRDFile         NodeManagerCRDFile = "internal/nodebootstrapconfig.yaml"

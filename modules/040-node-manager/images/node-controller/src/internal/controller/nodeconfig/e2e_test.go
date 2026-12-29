@@ -273,7 +273,7 @@ var _ = Describe("NodeConfig controller", func() {
 		ner := &v1alpha1.NodeExtensionRequest{
 			ObjectMeta: metav1.ObjectMeta{Name: testenv.UniqueName("ext")},
 			Spec: v1alpha1.NodeExtensionRequestSpec{
-				Extension: v1alpha1.NodeExtension{
+				Extension: &v1alpha1.NodeExtension{
 					Name: testRequestedSysextName, Digest: testRequestedSysextDigest, Kind: v1alpha1.ExtensionKindSystemExtension,
 				},
 				NodeGroupSelector: v1alpha1.NodeGroupSelector{MatchNames: []string{ngName}},
@@ -317,7 +317,7 @@ var _ = Describe("NodeConfig controller", func() {
 				"sysext": map[string]any{"name": testRequestedSysextName, "digest": testRequestedSysextDigest},
 			},
 		}}
-		Expect(k8sClient.Create(ctx, old)).To(MatchError(ContainSubstring("spec.extension: Required value")))
+		Expect(k8sClient.Create(ctx, old)).To(MatchError(ContainSubstring("exactly one of spec.extension (legacy) or spec.nodeName (per-node patch) must be set")))
 	})
 
 	// The requester names the kind, one of the two: the API server refuses a request that
@@ -1597,7 +1597,7 @@ var _ = Describe("NodeConfig controller", func() {
 		request := &v1alpha1.NodeExtensionRequest{
 			ObjectMeta: metav1.ObjectMeta{Name: testenv.UniqueName("pkg")},
 			Spec: v1alpha1.NodeExtensionRequestSpec{
-				Extension: v1alpha1.NodeExtension{
+				Extension: &v1alpha1.NodeExtension{
 					Name: "sds-utils", Digest: "sha256:" + strings.Repeat("e", 64), Kind: v1alpha1.ExtensionKindPackage,
 				},
 				NodeGroupSelector: v1alpha1.NodeGroupSelector{MatchNames: []string{ngName}},

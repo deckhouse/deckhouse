@@ -52,15 +52,17 @@ func nodeExtensions(in clusterInputs, kind deckhousev1alpha1.ExtensionKind, node
 		// request with an unusable extension.
 		extensions = append(extensions, resolveExtension(ner))
 
-		for _, module := range ner.Spec.Extension.KernelModules {
-			if _, seen := seenModules[module.Name]; seen {
-				continue
+		if ner.Spec.Extension != nil {
+			for _, module := range ner.Spec.Extension.KernelModules {
+				if _, seen := seenModules[module.Name]; seen {
+					continue
+				}
+				seenModules[module.Name] = struct{}{}
+				modules = append(modules, internalv1alpha1.KernelModule{
+					Name:   module.Name,
+					Params: module.Params,
+				})
 			}
-			seenModules[module.Name] = struct{}{}
-			modules = append(modules, internalv1alpha1.KernelModule{
-				Name:   module.Name,
-				Params: module.Params,
-			})
 		}
 	}
 
@@ -70,7 +72,7 @@ func nodeExtensions(in clusterInputs, kind deckhousev1alpha1.ExtensionKind, node
 // deliverable reports whether a request goes to the nodes that install artifacts of this
 // kind: it must ask for one, and a registry package cannot load kernel modules.
 func deliverable(ner *deckhousev1alpha1.NodeExtensionRequest, nodes deckhousev1alpha1.ExtensionKind) bool {
-	if ner.Spec.Extension.Kind != nodes {
+	if ner.Spec.Extension == nil || ner.Spec.Extension.Kind != nodes {
 		return false
 	}
 	return nodes == deckhousev1alpha1.ExtensionKindSystemExtension || len(ner.Spec.Extension.KernelModules) == 0
@@ -92,14 +94,14 @@ const (
 // extensionValid reports whether a request names an image the nodes can pull: both
 // name and digest are needed. The one refusal this controller resolves on.
 func extensionValid(ner *deckhousev1alpha1.NodeExtensionRequest) bool {
-	return ner.Spec.Extension.Name != "" && ner.Spec.Extension.Digest != ""
+	return ner.Spec.Extension != nil && ner.Spec.Extension.Name != "" && ner.Spec.Extension.Digest != ""
 }
 
 // resolveExtension turns a request's extension into the NodeConfig extension the
 // agent pulls through the registry-packages-proxy; fields pass straight through.
 // Callers filter on extensionValid first.
 func resolveExtension(ner *deckhousev1alpha1.NodeExtensionRequest) internalv1alpha1.Extension {
-	ext := ner.Spec.Extension
+	ext := *ner.Spec.Extension
 	return internalv1alpha1.Extension{
 		Name:       ext.Name,
 		Digest:     ext.Digest,
@@ -132,7 +134,10 @@ func resolveNERConflicts(ordered []*deckhousev1alpha1.NodeExtensionRequest, plat
 	conflicts := make(map[string]nerConflict)
 
 	for _, ner := range ordered {
-		ext := ner.Spec.Extension
+		if ner.Spec.Extension == nil {
+			continue
+		}
+		ext := *ner.Spec.Extension
 		if deckhousev1alpha1.IsReservedExtensionName(ext.Name) {
 			conflicts[ner.Name] = nerConflict{reason: reasonReservedName}
 			continue
@@ -233,6 +238,9 @@ func moduleConflict(ner *deckhousev1alpha1.NodeExtensionRequest, owners map[stri
 // sameModuleParams reports whether the owner of a module loads it with exactly
 // the parameters this request asks for.
 func sameModuleParams(owner *deckhousev1alpha1.NodeExtensionRequest, module deckhousev1alpha1.KernelModule) bool {
+	if owner.Spec.Extension == nil {
+		return false
+	}
 	for _, owned := range owner.Spec.Extension.KernelModules {
 		if owned.Name != module.Name {
 			continue

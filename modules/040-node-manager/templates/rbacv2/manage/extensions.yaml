@@ -1,0 +1,33 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  creationTimestamp: null
+  labels:
+    heritage: deckhouse
+    module: node-manager
+    rbac.deckhouse.io/aggregate-to-cluster-as: superadmin
+    rbac.deckhouse.io/kind: capability
+    rbac.deckhouse.io/capability: "system-capability.node-manager.extensions"
+    rbac.deckhouse.io/scope: system
+    rbac.deckhouse.io/namespace: d8-cloud-instance-manager
+  name: d8:system-capability:node-manager:extensions
+  annotations:
+    en.meta.deckhouse.io/title: "Module node-manager: manage node extension patches"
+    ru.meta.deckhouse.io/title: "Модуль node-manager: управление патчами расширений узлов"
+    en.meta.deckhouse.io/description: "Privileged access to manage NodeGroupExtensionRequest and NodeExtensionRequest objects (node-root equivalent)."
+    ru.meta.deckhouse.io/description: "Привилегированный доступ на управление объектами NodeGroupExtensionRequest и NodeExtensionRequest (эквивалент root на узлах)."
+rules:
+- apiGroups:
+  - deckhouse.io
+  resources:
+  - nodeextensionrequests
+  - nodegroupextensionrequests
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection

@@ -44,49 +44,51 @@ spec:
         openAPIV3Schema:
           type: object
           description: |
-            Request to install an extension on the selected nodes: a system extension (a sysext image, optionally with kernel modules) or a registry package.
+            Configures a single node identified by `spec.nodeName`. Settings for that node take precedence over matching settings from NodeGroupExtensionRequest.
 
-            The requester sets the kind in `spec.extension.kind`. A registry package (`Package`) is installed on the selected nodes that bashible configures. A system extension (`SystemExtension`) is installed on the selected Deckhouse Engine nodes. The kind is never inferred from the image. If none of the selected groups installs extensions of this kind, the `Accepted` condition reports the `NotDeliverable` reason.
+            On Deckhouse Engine, you can configure system extensions (`SystemExtension`), kernel modules, `sysctl` parameters, directory bind mounts under `/var`, and VLAN interfaces with optional static IPv4 addresses in CIDR notation. On Generic OS, you can install registry packages (`Package`) only.
 
-            The image is addressed the same way as any package in the registry-packages-proxy: a name, a digest, and an optional repository and path. node-controller copies these fields unchanged into `spec.extensions` of the NodeConfig, and the node agent installs the extension. node-controller does not look up the image by module or ModuleSource.
+            The request remains pending while the node or its NodeGroup is missing. Before applying the settings for the first time, the controller waits for the node agent to report `NodeConfigPatchV1` in `status.agent.capabilities` of NodeConfig.
+
+            The single-extension format with `spec.extension` is deprecated. To switch formats or change the target node, create a new request. You cannot combine `spec.nodeName` with `spec.extension`, `spec.nodeGroupSelector`, or `spec.nodeSelector`. To configure groups of nodes, use NodeGroupExtensionRequest.
           x-doc-examples:
           - |
               ```yaml
-              # A system extension with kernel modules, fetched from the registry of a ModuleSource.
+              # Per-node patch for a Deckhouse Engine node (recommended).
               apiVersion: deckhouse.io/v1alpha1
               kind: NodeExtensionRequest
               metadata:
-                name: drbd
+                name: worker-0-storage
               spec:
-                extension:
-                  name: drbd
-                  digest: sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
-                  kind: SystemExtension
-                  repository: registry.example.com/deckhouse/modules
-                  path: drbd/extensions
-                  kernelModules:
+                nodeName: worker-0
+                extensions:
+                  - name: drbd
+                    digest: sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+                    kind: SystemExtension
+                    repository: registry.example.com/deckhouse/modules
+                    path: drbd/extensions
+                kernel:
+                  modules:
                     - name: drbd
                       params:
                         - usermode_helper=disabled
-                    - name: drbd_transport_tcp
-                nodeGroupSelector:
-                  matchNames:
-                    - worker
-              ---
-              # A registry package from the cluster's main registry, on the nodes of every
-              # group bashible configures that carry the label.
-              apiVersion: deckhouse.io/v1alpha1
-              kind: NodeExtensionRequest
-              metadata:
-                name: nvme-cli
-              spec:
-                extension:
-                  name: nvme-cli
-                  digest: sha256:9b2a6f2bb7e3c5f6d1a0e4c8b7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8
-                  kind: Package
-                nodeSelector:
-                  matchLabels:
-                    storage.example.com/nvme: "true"
+                  sysctl:
+                    vm.swappiness: "15"
+                storage:
+                  mounts:
+                    - name: drbd-var
+                      directory: /var/lib/drbd
+                      bindTo: /etc/drbd.d
+                      mode: "0750"
+                network:
+                  interfaces:
+                    - name: vlan200
+                      type: VLAN
+                      vlan:
+                        link: eth0
+                        id: 200
+                      addresses:
+                        - 192.168.200.10/24
               ```
           required:
             - spec
@@ -99,11 +101,23 @@ spec:
               type: object
             spec:
               type: object
-              required:
-                - extension
+              x-kubernetes-validations:
+                - rule: "has(self.extension) != has(self.nodeName)"
+                  message: "exactly one of spec.extension (legacy) or spec.nodeName (per-node patch) must be set"
+                - rule: "has(self.extension) == has(oldSelf.extension) && has(self.nodeName) == has(oldSelf.nodeName)"
+                  message: "request mode (legacy extension vs per-node nodeName) cannot be changed after creation"
+                - rule: "!has(oldSelf.nodeName) || self.nodeName == oldSelf.nodeName"
+                  message: "nodeName is immutable: delete the request and create it again"
+                - rule: "!has(self.extension) || (!has(self.extensions) && !has(self.kernel) && !has(self.storage) && !has(self.network))"
+                  message: "legacy spec.extension cannot be combined with extensions, kernel, storage or network"
+                - rule: "!has(self.nodeName) || (!has(self.nodeGroupSelector) && !has(self.nodeSelector))"
+                  message: "per-node spec.nodeName cannot be combined with nodeGroupSelector or nodeSelector"
+                - rule: "!has(self.nodeName) || (has(self.extensions) && size(self.extensions) > 0) || (has(self.kernel) && ((has(self.kernel.modules) && size(self.kernel.modules) > 0) || (has(self.kernel.sysctl) && size(self.kernel.sysctl) > 0))) || (has(self.storage) && has(self.storage.mounts) && size(self.storage.mounts) > 0) || (has(self.network) && has(self.network.interfaces) && size(self.network.interfaces) > 0)"
+                  message: "per-node request must set at least one of extensions, kernel, storage.mounts or network.interfaces"
               properties:
                 extension:
                   type: object
+                  x-doc-deprecated: true
                   required:
                     - name
                     - digest
@@ -114,6 +128,8 @@ spec:
                     - rule: self.kind == 'SystemExtension' || !has(self.kernelModules)
                       message: kernel modules load from a SystemExtension only
                   description: |
+                    Deprecated: use `NodeGroupExtensionRequest` for group-wide requests or per-node `NodeExtensionRequest` with `spec.nodeName` and `spec.extensions`.
+
                     Image to install and its kind. The image is addressed the same way as any package in the registry-packages-proxy.
                   properties:
                     name:
@@ -189,8 +205,11 @@ spec:
                               Module parameters, passed as `key=value` strings.
                 nodeGroupSelector:
                   type: object
+                  x-doc-deprecated: true
                   description: |
-                    Narrows the extension to nodes of the named NodeGroups.
+                    Deprecated: use `NodeGroupExtensionRequest` (`spec.nodeGroups`) for group-wide requests or per-node `NodeExtensionRequest` with `spec.nodeName`.
+
+                    Narrows the legacy extension to nodes of the named NodeGroups.
                   properties:
                     matchNames:
                       type: array
@@ -204,8 +223,11 @@ spec:
                         The set of NodeGroup names the extension applies to.
                 nodeSelector:
                   type: object
+                  x-doc-deprecated: true
                   description: |
-                    Narrows the extension to nodes carrying the given labels.
+                    Deprecated: use `NodeGroupExtensionRequest` (`spec.nodeGroups`) for group-wide requests or per-node `NodeExtensionRequest` with `spec.nodeName`.
+
+                    Narrows the legacy extension to nodes carrying the given labels.
                   properties:
                     matchLabels:
                       type: object
@@ -215,6 +237,327 @@ spec:
                         maxLength: 63
                       description: |
                         The set of node labels a node must carry to be selected.
+                nodeName:
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                  description: |
+                    Target node name for a per-node NodeConfig patch (immutable, mutually exclusive with legacy `spec.extension`).
+                extensions:
+                  type: array
+                  maxItems: 32
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys:
+                    - name
+                  description: |
+                    System extensions (Deckhouse Engine) or registry packages (Generic OS) for this node.
+                  items:
+                    type: object
+                    required:
+                      - name
+                      - digest
+                      - kind
+                    x-kubernetes-validations:
+                      - rule: self.kind == 'SystemExtension' || !has(self.kernelModules)
+                        message: kernel modules load from a SystemExtension only
+                    properties:
+                      name:
+                        description: |
+                          Extension name.
+
+                          The names `containerd`, `kubelet`, `kubernetes-cni`, `nodelet`, and `qemu-guest-agent` are reserved for platform extensions.
+                        type: string
+                        minLength: 1
+                        maxLength: 63
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                      digest:
+                        description: |
+                          SHA-256 digest of the image manifest.
+
+                          Each digest must identify a single extension name on the node.
+                        type: string
+                        pattern: '^sha256:[a-f0-9]{64}$'
+                      kind:
+                        description: |
+                          Image type.
+
+                          Use `SystemExtension` for Deckhouse Engine and `Package` for Generic OS.
+                        type: string
+                        enum: ["Package", "SystemExtension"]
+                      repository:
+                        description: |
+                          Repository that the registry packages proxy uses to select credentials.
+
+                          If omitted, the agent uses the main cluster registry.
+                        type: string
+                        maxLength: 1024
+                        pattern: '^[^[:space:]]+$'
+                      path:
+                        description: |
+                          Image path within the repository.
+
+                          If omitted, the agent uses the repository root.
+                        type: string
+                        maxLength: 512
+                      kernelModules:
+                        description: |
+                          Kernel modules to load from the system extension in the specified order.
+
+                          This field is available only when `kind` is `SystemExtension`.
+                        type: array
+                        maxItems: 32
+                        x-kubernetes-list-type: map
+                        x-kubernetes-list-map-keys:
+                          - name
+                        items:
+                          type: object
+                          required:
+                            - name
+                          properties:
+                            name:
+                              description: |
+                                Kernel module name.
+                              type: string
+                              minLength: 1
+                              maxLength: 64
+                              pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]*$'
+                            params:
+                              description: |
+                                Module parameters in `key=value` format.
+                              type: array
+                              maxItems: 32
+                              items:
+                                type: string
+                                maxLength: 256
+                kernel:
+                  type: object
+                  description: |
+                    Kernel modules and sysctl overrides for this Deckhouse Engine node.
+                  properties:
+                    modules:
+                      description: |
+                        Kernel modules to load in the specified order.
+
+                        List dependencies before the modules that require them.
+                      type: array
+                      maxItems: 64
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                        - name
+                      items:
+                        type: object
+                        required:
+                          - name
+                        properties:
+                          name:
+                            description: |
+                              Kernel module name.
+
+                              Hyphens and underscores are equivalent in module names.
+                            type: string
+                            minLength: 1
+                            maxLength: 64
+                            pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]*$'
+                          params:
+                            description: |
+                              Parameters passed to the kernel module in the specified order.
+                            type: array
+                            maxItems: 32
+                            items:
+                              type: string
+                              maxLength: 256
+                    sysctl:
+                      description: |
+                        Kernel parameters to set on the node.
+
+                        Use dotted keys and non-empty string values. The controller accepts up to 60 distinct keys across all requests for a node. You cannot override protected parameters such as `net.ipv4.ip_forward`. The minimum value for `vm.max_map_count` is `262144`.
+                      type: object
+                      maxProperties: 64
+                      x-kubernetes-validations:
+                        - rule: "self.all(k, k.matches('^[a-zA-Z0-9_-]+(\\\\.[a-zA-Z0-9_-]+)+$') && size(self[k].trim()) > 0)"
+                          message: sysctl keys must use dotted notation and values must be non-empty
+                      additionalProperties:
+                        type: string
+                        maxLength: 256
+                storage:
+                  type: object
+                  description: |
+                    Directory bind-mounts for this Deckhouse Engine node. Block devices are not allowed.
+                  properties:
+                    mounts:
+                      description: |
+                        Directories to bind mount on the node.
+                      type: array
+                      maxItems: 32
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                        - name
+                      items:
+                        type: object
+                        required:
+                          - name
+                          - directory
+                          - bindTo
+                        properties:
+                          name:
+                            description: |
+                              Unique name of the mount.
+                            type: string
+                            minLength: 1
+                            maxLength: 16
+                            pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                          directory:
+                            description: |
+                              Source directory on the data partition.
+
+                              Specify a subdirectory of `/var`. The source and target paths must not overlap or intersect protected paths such as `/var/lib/kubelet`.
+                            type: string
+                            maxLength: 1024
+                            pattern: '^/var(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$'
+                          bindTo:
+                            description: |
+                              Absolute path of the mount point on the node.
+
+                              The target cannot be `/`, `/etc`, `/var`, `/var/lib`, `/mnt`, or a protected system path.
+                            type: string
+                            maxLength: 1024
+                            pattern: '^/[A-Za-z0-9._/-]+$'
+                          mode:
+                            description: |
+                              Directory permissions in octal notation, for example `0750`.
+
+                              Write access for others is prohibited.
+                            type: string
+                            pattern: '^0[0-7]{2}[0145]$'
+                network:
+                  type: object
+                  description: |
+                    VLAN network overlays (including static IPv4 CIDR addresses) for this Deckhouse Engine node.
+                  properties:
+                    interfaces:
+                      description: |
+                        VLAN interfaces to configure on the node.
+
+                        Each interface must have a unique name and a unique combination of parent interface and VLAN ID. These must not conflict with existing machine interfaces.
+                      type: array
+                      maxItems: 16
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                        - name
+                      items:
+                        type: object
+                        required:
+                          - name
+                          - type
+                          - vlan
+                        x-kubernetes-validations:
+                          - rule: "size(bytes(self.name)) <= 15 && !(self.name in ['.', '..', 'all', 'default']) && !self.name.startsWith('!') && !self.name.matches('^[+]?[0-9]+$') && self.name.matches(r'^[!#$&()+,.0-9;->@-Z\\x5d-\\x7e-]+$')"
+                            message: interface name must be a valid Linux virtual link name of at most 15 bytes
+                        properties:
+                          name:
+                            description: |
+                              Name of the VLAN interface, up to 15 bytes.
+                            type: string
+                            minLength: 1
+                            maxLength: 15
+                          type:
+                            description: |
+                              Type of virtual network interface.
+                            type: string
+                            enum: ["VLAN"]
+                          vlan:
+                            description: |
+                              IEEE 802.1Q VLAN settings.
+                            type: object
+                            required:
+                              - link
+                              - id
+                            properties:
+                              link:
+                                description: |
+                                  Name of the parent interface or bond on the node.
+                                type: string
+                                minLength: 1
+                                maxLength: 15
+                              id:
+                                description: |
+                                  VLAN ID on the parent interface.
+                                type: integer
+                                format: int32
+                                minimum: 1
+                                maximum: 4094
+                          mtu:
+                            description: |
+                              Maximum transmission unit in bytes.
+                            type: integer
+                            format: int32
+                            minimum: 1
+                            maximum: 65535
+                          dhcp4:
+                            description: |
+                              Enables DHCPv4 on the VLAN interface.
+
+                              The node ignores routes and DNS settings received via DHCP.
+                            type: boolean
+                          addresses:
+                            description: |
+                              Static IPv4 addresses with prefix lengths in CIDR notation.
+
+                              Address prefixes must not overlap protected networks or contain an API server endpoint.
+                            type: array
+                            maxItems: 16
+                            x-kubernetes-validations:
+                              - rule: "self.all(a, isCIDR(a) && !a.contains(':'))"
+                                message: interface addresses must be valid IPv4 CIDRs
+                            items:
+                              type: string
+                              maxLength: 43
+                          routes:
+                            description: |
+                              Static routes for the VLAN interface.
+                            type: array
+                            maxItems: 64
+                            items:
+                              type: object
+                              required:
+                                - gateway
+                              properties:
+                                name:
+                                  description: |
+                                    Optional route label. It does not affect routing.
+                                  type: string
+                                  maxLength: 63
+                                networks:
+                                  description: |
+                                    Destination IPv4 networks in CIDR notation.
+
+                                    An empty list selects the IPv4 default route (`0.0.0.0/0`, requires `gateway`). The default route `0.0.0.0/0` is allowed; other prefixes that overlap protected networks or contain an API server endpoint are prohibited. IPv6 routes are not supported.
+                                  type: array
+                                  maxItems: 16
+                                  x-kubernetes-validations:
+                                    - rule: "self.all(n, isCIDR(n))"
+                                      message: route networks must be valid CIDRs
+                                  items:
+                                    type: string
+                                    maxLength: 43
+                                gateway:
+                                  description: |
+                                    IP address of the next hop.
+                                  type: string
+                                  maxLength: 45
+                                  x-kubernetes-validations:
+                                    - rule: "isIP(self)"
+                                      message: route gateway must be a valid IP address
+                                metric:
+                                  description: |
+                                    Route metric (priority in the routing table). Lower values take precedence.
+
+                                    When unset, `systemd-networkd` uses its default (`0` for static routes).
+                                  type: integer
+                                  format: int64
+                                  minimum: 0
+                                  maximum: 4294967295
             status:
               type: object
               properties:
@@ -230,44 +573,44 @@ spec:
                   description: |
                     Summary of the conditions.
 
-                    - `Pending`: The selected nodes are still installing the extension (the `Ready` condition has the `RolloutInProgress` reason).
+                    - `Pending`: Matching nodes are still applying the requested settings or waiting for cleanup, or the target node in `spec.nodeName` does not exist yet (the `Ready` condition has the `RolloutInProgress` reason).
                     - `Ready`: The `Ready` condition is `True`.
-                    - `Degraded`: `node-manager` did not accept the request (the `Accepted` condition is `False`), or nodes refused the extension (the `Ready` condition has the `RefusedByNodes` reason).
+                    - `Degraded`: `node-manager` did not accept the request (the `Accepted` condition is `False`), or at least one node failed or conflicted (the `Ready` condition has the `RefusedByNodes` reason).
                 matchedNodeGroups:
                   type: array
                   items:
                     type: string
                   description: |
-                    The selected NodeGroups whose nodes install this kind of image: Deckhouse Engine groups for a system extension, groups bashible manages for a registry package.
+                    NodeGroups of the matching nodes that support at least one requested section.
                 appliedNodes:
                   type: integer
                   format: int32
                   minimum: 0
                   description: |
-                    Number of selected nodes that report the extension installed at the digest of this request.
+                    Number of matching nodes that have applied the requested settings (including the extension digest for extension entries).
                 failedNodes:
                   type: integer
                   format: int32
                   minimum: 0
                   description: |
-                    Number of selected nodes that refused the extension at the request's digest.
+                    Number of matching nodes with a validation error, application error, or conflict.
                 matchedNodes:
                   type: integer
                   format: int32
                   minimum: 0
                   description: |
-                    Number of nodes in `matchedNodeGroups` that the selectors pick.
+                    Number of matching nodes in `status.matchedNodeGroups`. For a per-node request whose target node does not exist yet, `matchedNodes` is `0` while `pendingNodes` is `1`.
                 pendingNodes:
                   type: integer
                   format: int32
                   minimum: 0
                   description: |
-                    Number of selected nodes that have reported neither the extension installed at the request's digest nor a refusal yet.
+                    Number of nodes waiting for the settings to take effect, waiting for cleanup, or not yet present in the cluster.
                 nodes:
                   type: array
                   maxItems: 32
                   description: |
-                    Selected nodes that have not applied the request, at most 32.
+                    Details for up to 32 nodes that have not applied the settings. Nodes with errors or conflicts are listed first.
                   items:
                     type: object
                     required:
@@ -280,9 +623,11 @@ spec:
                           Node name.
                       state:
                         type: string
-                        enum: ["Pending", "Failed"]
+                        enum: ["Pending", "Failed", "CleanupPending", "Conflict"]
                         description: |
-                          `Failed` if the node refused the request or `Pending` if it has not answered yet.
+                          Result of processing the request on this node.
+
+                          `Pending` means the request is waiting to be applied. `CleanupPending` means the previous mount or interface is being removed. `Conflict` indicates a conflict with another request. `Failed` indicates a validation or application error.
                       message:
                         type: string
                         maxLength: 4096
@@ -301,12 +646,12 @@ spec:
                     - `KernelModuleConflict`: An older request already loads one of the kernel modules with different parameters.
                     - `NotDeliverable`: None of the selected NodeGroups installs extensions of this kind.
 
-                    `Ready` shows whether the selected nodes run the request's digest:
+                    `Ready` shows whether all matching nodes have applied the requested settings (including the extension digest for extension entries):
 
-                    - `True` with the `AllNodesApplied` reason: Every selected node runs it.
-                    - `True` with the `NoNodesSelected` reason: The request selects no node. The selected NodeGroups do not exist, have no nodes, or have no nodes that match `nodeSelector`.
-                    - `False` with the `RolloutInProgress` reason: Some selected nodes do not run it yet.
-                    - `False` with the `RefusedByNodes` reason: At least one node refused the extension.
+                    - `True` with the `AllNodesApplied` reason: Every matching node has applied the settings.
+                    - `True` with the `NoNodesSelected` reason: For a legacy selector request, no nodes match the selected NodeGroups or `nodeSelector`.
+                    - `False` with the `RolloutInProgress` reason: Some nodes are still applying settings, waiting for cleanup, or the target node does not exist yet.
+                    - `False` with the `RefusedByNodes` reason: At least one node failed validation, failed to apply, or hit a conflict.
                     - `False` with the `NotAccepted` reason: The `Accepted` condition is `False`.
                   x-kubernetes-list-type: map
                   x-kubernetes-list-map-keys:

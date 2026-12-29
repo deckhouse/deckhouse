@@ -488,7 +488,7 @@ func TestTheTemplateOfABashibleGroupCarriesItsPackageRequests(t *testing.T) {
 		return &deckhousev1alpha1.NodeExtensionRequest{
 			ObjectMeta: metav1.ObjectMeta{Name: name},
 			Spec: deckhousev1alpha1.NodeExtensionRequestSpec{
-				Extension:    deckhousev1alpha1.NodeExtension{Name: name, Digest: digest, Kind: kind},
+				Extension:    &deckhousev1alpha1.NodeExtension{Name: name, Digest: digest, Kind: kind},
 				NodeSelector: deckhousev1alpha1.NodeSelector{MatchLabels: labels},
 			},
 		}

@@ -1,0 +1,513 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: nodegroupextensionrequests.deckhouse.io
+  labels:
+    heritage: deckhouse
+    module: node-manager
+spec:
+  group: deckhouse.io
+  scope: Cluster
+  names:
+    plural: nodegroupextensionrequests
+    singular: nodegroupextensionrequest
+    kind: NodeGroupExtensionRequest
+    shortNames:
+      - nger
+  preserveUnknownFields: false
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Phase
+          jsonPath: .status.phase
+          type: string
+        - name: Matched
+          jsonPath: .status.matchedNodes
+          type: integer
+        - name: Applied
+          jsonPath: .status.appliedNodes
+          type: integer
+        - name: Failed
+          jsonPath: .status.failedNodes
+          type: integer
+        - name: Age
+          jsonPath: .metadata.creationTimestamp
+          type: date
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: |
+            Configures nodes in the NodeGroups selected by `spec.nodeGroups`. Use `["*"]` to select all groups.
+
+            Deckhouse Engine nodes support system extensions (`SystemExtension`), kernel modules, `sysctl` settings, directory bind mounts under `/var`, and VLAN interfaces without static IP addresses. Generic OS nodes support registry packages (`Package`) only. Each node receives only the settings it supports.
+
+            If the selected groups exist but none supports the requested settings, the `Accepted` condition is `False` with the reason `NotDeliverable`. Before the first application, the request remains pending on a matching node until its agent reports `NodeConfigPatchV1` in `status.agent.capabilities` of NodeConfig.
+
+            To override settings for a single node or assign static IPv4 addresses to its VLAN interfaces, create a NodeExtensionRequest with `spec.nodeName`.
+          required:
+            - spec
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required:
+                - nodeGroups
+              x-kubernetes-validations:
+                - rule: "(has(self.extensions) && size(self.extensions) > 0) || (has(self.kernel) && ((has(self.kernel.modules) && size(self.kernel.modules) > 0) || (has(self.kernel.sysctl) && size(self.kernel.sysctl) > 0))) || (has(self.storage) && has(self.storage.mounts) && size(self.storage.mounts) > 0) || (has(self.network) && has(self.network.interfaces) && size(self.network.interfaces) > 0)"
+                  message: at least one of extensions, kernel, storage.mounts or network.interfaces must be set
+              properties:
+                nodeGroups:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  x-kubernetes-list-type: set
+                  x-kubernetes-validations:
+                    - rule: "!('*' in self) || size(self) == 1"
+                      message: "'*' cannot be combined with named NodeGroups"
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 63
+                    pattern: '^(\*|[a-z0-9]([-a-z0-9]*[a-z0-9])?)$'
+                  description: |
+                    Names of the NodeGroups this patch applies to, or `["*"]` to match every NodeGroup in the cluster.
+                extensions:
+                  type: array
+                  maxItems: 32
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys:
+                    - name
+                  description: |
+                    System extensions (Deckhouse Engine) or registry packages (Generic OS) to install on the matching nodes.
+                  items:
+                    type: object
+                    required:
+                      - name
+                      - digest
+                      - kind
+                    x-kubernetes-validations:
+                      - rule: self.kind == 'SystemExtension' || !has(self.kernelModules)
+                        message: kernel modules load from a SystemExtension only
+                    properties:
+                      name:
+                        description: |
+                          Extension name.
+
+                          The names `containerd`, `kubelet`, `kubernetes-cni`, `nodelet`, and `qemu-guest-agent` are reserved for platform extensions.
+                        type: string
+                        minLength: 1
+                        maxLength: 63
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                      digest:
+                        description: |
+                          SHA-256 digest of the image manifest.
+
+                          Each digest must identify a single extension name on the node.
+                        type: string
+                        pattern: '^sha256:[a-f0-9]{64}$'
+                      kind:
+                        description: |
+                          Image type.
+
+                          Use `SystemExtension` for Deckhouse Engine and `Package` for Generic OS.
+                        type: string
+                        enum: ["Package", "SystemExtension"]
+                      repository:
+                        description: |
+                          Repository that the registry packages proxy uses to select credentials.
+
+                          If omitted, the agent uses the main cluster registry.
+                        type: string
+                        maxLength: 1024
+                        pattern: '^[^[:space:]]+$'
+                      path:
+                        description: |
+                          Image path within the repository.
+
+                          If omitted, the agent uses the repository root.
+                        type: string
+                        maxLength: 512
+                      kernelModules:
+                        description: |
+                          Kernel modules to load from the system extension in the specified order.
+
+                          This field is available only when `kind` is `SystemExtension`.
+                        type: array
+                        maxItems: 32
+                        x-kubernetes-list-type: map
+                        x-kubernetes-list-map-keys:
+                          - name
+                        items:
+                          type: object
+                          required:
+                            - name
+                          properties:
+                            name:
+                              description: |
+                                Kernel module name.
+                              type: string
+                              minLength: 1
+                              maxLength: 64
+                              pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]*$'
+                            params:
+                              description: |
+                                Module parameters in `key=value` format.
+                              type: array
+                              maxItems: 32
+                              items:
+                                type: string
+                                maxLength: 256
+                kernel:
+                  type: object
+                  description: |
+                    Kernel modules and sysctl parameters applied on matching Deckhouse Engine nodes.
+                  properties:
+                    modules:
+                      description: |
+                        Kernel modules to load in the specified order.
+
+                        List dependencies before the modules that require them.
+                      type: array
+                      maxItems: 64
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                        - name
+                      items:
+                        type: object
+                        required:
+                          - name
+                        properties:
+                          name:
+                            description: |
+                              Kernel module name.
+
+                              Hyphens and underscores are equivalent in module names.
+                            type: string
+                            minLength: 1
+                            maxLength: 64
+                            pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]*$'
+                          params:
+                            description: |
+                              Parameters passed to the kernel module in the specified order.
+                            type: array
+                            maxItems: 32
+                            items:
+                              type: string
+                              maxLength: 256
+                    sysctl:
+                      description: |
+                        Kernel parameters to set on the node.
+
+                        Use dotted keys and non-empty string values. The controller accepts up to 60 distinct keys across all requests for a node. You cannot override protected parameters such as `net.ipv4.ip_forward`. The minimum value for `vm.max_map_count` is `262144`.
+                      type: object
+                      maxProperties: 64
+                      x-kubernetes-validations:
+                        - rule: "self.all(k, k.matches('^[a-zA-Z0-9_-]+(\\\\.[a-zA-Z0-9_-]+)+$') && size(self[k].trim()) > 0)"
+                          message: sysctl keys must use dotted notation and values must be non-empty
+                      additionalProperties:
+                        type: string
+                        maxLength: 256
+                storage:
+                  type: object
+                  description: |
+                    Directory bind-mounts applied on matching Deckhouse Engine nodes. Block devices are not allowed here.
+                  properties:
+                    mounts:
+                      description: |
+                        Directories to bind mount on the node.
+                      type: array
+                      maxItems: 32
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                        - name
+                      items:
+                        type: object
+                        required:
+                          - name
+                          - directory
+                          - bindTo
+                        properties:
+                          name:
+                            description: |
+                              Unique name of the mount.
+                            type: string
+                            minLength: 1
+                            maxLength: 16
+                            pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                          directory:
+                            description: |
+                              Source directory on the data partition.
+
+                              Specify a subdirectory of `/var`. The source and target paths must not overlap or intersect protected paths such as `/var/lib/kubelet`.
+                            type: string
+                            maxLength: 1024
+                            pattern: '^/var(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$'
+                          bindTo:
+                            description: |
+                              Absolute path of the mount point on the node.
+
+                              The target cannot be `/`, `/etc`, `/var`, `/var/lib`, `/mnt`, or a protected system path.
+                            type: string
+                            maxLength: 1024
+                            pattern: '^/[A-Za-z0-9._/-]+$'
+                          mode:
+                            description: |
+                              Directory permissions in octal notation, for example `0750`.
+
+                              Write access for others is prohibited.
+                            type: string
+                            pattern: '^0[0-7]{2}[0145]$'
+                network:
+                  type: object
+                  description: |
+                    Group-level VLAN network overlays applied on matching Deckhouse Engine nodes. Static IP addresses are not allowed at the group level; use a per-node NodeExtensionRequest for static addresses.
+                  properties:
+                    interfaces:
+                      description: |
+                        VLAN interfaces to configure on the node.
+
+                        Each interface must have a unique name and a unique combination of parent interface and VLAN ID. These must not conflict with existing machine interfaces.
+                      type: array
+                      maxItems: 16
+                      x-kubernetes-list-type: map
+                      x-kubernetes-list-map-keys:
+                        - name
+                      items:
+                        type: object
+                        required:
+                          - name
+                          - type
+                          - vlan
+                        x-kubernetes-validations:
+                          - rule: "size(bytes(self.name)) <= 15 && !(self.name in ['.', '..', 'all', 'default']) && !self.name.startsWith('!') && !self.name.matches('^[+]?[0-9]+$') && self.name.matches(r'^[!#$&()+,.0-9;->@-Z\\x5d-\\x7e-]+$')"
+                            message: interface name must be a valid Linux virtual link name of at most 15 bytes
+                        properties:
+                          name:
+                            description: |
+                              Name of the VLAN interface, up to 15 bytes.
+                            type: string
+                            minLength: 1
+                            maxLength: 15
+                          type:
+                            description: |
+                              Type of virtual network interface.
+                            type: string
+                            enum: ["VLAN"]
+                          vlan:
+                            description: |
+                              IEEE 802.1Q VLAN settings.
+                            type: object
+                            required:
+                              - link
+                              - id
+                            properties:
+                              link:
+                                description: |
+                                  Name of the parent interface or bond on the node.
+                                type: string
+                                minLength: 1
+                                maxLength: 15
+                              id:
+                                description: |
+                                  VLAN ID on the parent interface.
+                                type: integer
+                                format: int32
+                                minimum: 1
+                                maximum: 4094
+                          mtu:
+                            description: |
+                              Maximum transmission unit in bytes.
+                            type: integer
+                            format: int32
+                            minimum: 1
+                            maximum: 65535
+                          dhcp4:
+                            description: |
+                              Enables DHCPv4 on the VLAN interface.
+
+                              The node ignores routes and DNS settings received via DHCP.
+                            type: boolean
+                          routes:
+                            description: |
+                              Static routes for the VLAN interface.
+                            type: array
+                            maxItems: 64
+                            items:
+                              type: object
+                              required:
+                                - gateway
+                              properties:
+                                name:
+                                  description: |
+                                    Optional route label. It does not affect routing.
+                                  type: string
+                                  maxLength: 63
+                                networks:
+                                  description: |
+                                    Destination IPv4 networks in CIDR notation.
+
+                                    An empty list selects the IPv4 default route (`0.0.0.0/0`, requires `gateway`). The default route `0.0.0.0/0` is allowed; other prefixes that overlap protected networks or contain an API server endpoint are prohibited. IPv6 routes are not supported.
+                                  type: array
+                                  maxItems: 16
+                                  x-kubernetes-validations:
+                                    - rule: "self.all(n, isCIDR(n))"
+                                      message: route networks must be valid CIDRs
+                                  items:
+                                    type: string
+                                    maxLength: 43
+                                gateway:
+                                  description: |
+                                    IP address of the next hop.
+                                  type: string
+                                  maxLength: 45
+                                  x-kubernetes-validations:
+                                    - rule: "isIP(self)"
+                                      message: route gateway must be a valid IP address
+                                metric:
+                                  description: |
+                                    Route metric (priority in the routing table). Lower values take precedence.
+
+                                    When unset, `systemd-networkd` uses its default (`0` for static routes).
+                                  type: integer
+                                  format: int64
+                                  minimum: 0
+                                  maximum: 4294967295
+            status:
+              type: object
+              properties:
+                observedGeneration:
+                  description: |
+                    Generation of the request that this status reflects.
+                  type: integer
+                  format: int64
+                  minimum: 0
+                phase:
+                  description: |
+                    Overall state of the request.
+
+                    `Pending` means that processing is still in progress. `Ready` means that all matching nodes have applied the effective settings or that no nodes match an accepted request. `Degraded` means that the request was rejected or at least one node failed to apply the settings or reported a conflict.
+                  type: string
+                  enum: ["Pending", "Ready", "Degraded"]
+                matchedNodeGroups:
+                  description: |
+                    Existing NodeGroups selected by `spec.nodeGroups` that support at least one of the requested settings.
+                  type: array
+                  items:
+                    type: string
+                matchedNodes:
+                  description: |
+                    Number of nodes in `status.matchedNodeGroups`.
+                  type: integer
+                  format: int32
+                  minimum: 0
+                appliedNodes:
+                  description: |
+                    Number of nodes that have applied the effective settings, including any per-node overrides.
+                  type: integer
+                  format: int32
+                  minimum: 0
+                pendingNodes:
+                  description: |
+                    Number of nodes waiting for the settings to take effect or for cleanup to complete.
+                  type: integer
+                  format: int32
+                  minimum: 0
+                failedNodes:
+                  description: |
+                    Number of nodes with a validation error, application error, or conflict.
+                  type: integer
+                  format: int32
+                  minimum: 0
+                nodes:
+                  description: |
+                    Details for up to 32 nodes that have not applied the settings.
+
+                    Nodes with errors or conflicts are listed first.
+                  type: array
+                  maxItems: 32
+                  items:
+                    type: object
+                    required:
+                      - name
+                      - state
+                    properties:
+                      name:
+                        description: |
+                          Node name.
+                        type: string
+                      state:
+                        description: |
+                          Processing state on the node.
+
+                          `Failed` indicates a validation or application error. `Conflict` indicates a conflict with another request. `CleanupPending` means the previous mount or interface is being removed. `Pending` means the request is waiting to be applied.
+                        type: string
+                        enum: ["Pending", "Failed", "CleanupPending", "Conflict"]
+                      message:
+                        description: |
+                          Details of the error, conflict, or reason for waiting.
+                        type: string
+                        maxLength: 4096
+                conditions:
+                  description: |
+                    Conditions of the request.
+
+                    `Accepted` indicates whether the controller accepted the request. `Ready` indicates whether all matching nodes have applied the effective settings. For an accepted request with no matching nodes, `Ready` is `True` with the reason `NoNodesSelected`.
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys:
+                    - type
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        description: |
+                          Condition name.
+                        type: string
+                        maxLength: 316
+                        pattern: '^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$'
+                      status:
+                        description: |
+                          Current value of the condition.
+                        type: string
+                        enum:
+                          - "True"
+                          - "False"
+                          - Unknown
+                      reason:
+                        description: |
+                          Code identifying the reason for the current value.
+                        type: string
+                        maxLength: 1024
+                        minLength: 1
+                        pattern: '^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$'
+                      message:
+                        description: |
+                          Explanation of the current value.
+                        type: string
+                        maxLength: 32768
+                      lastTransitionTime:
+                        description: |
+                          Time of the last change to the condition value.
+                        type: string
+                        format: date-time
+                      observedGeneration:
+                        description: |
+                          Generation of the request that the controller evaluated for this condition.
+                        type: integer
+                        format: int64
+                        minimum: 0

@@ -43,17 +43,57 @@ type NodeExtensionRequest struct {
 }
 
 // NodeExtensionRequestSpec describes what to install and where.
+// Two mutually exclusive shapes exist:
+//   - Legacy: spec.extension (+ optional nodeGroupSelector/nodeSelector) for backward compatibility.
+//   - Per-node patch: spec.nodeName + one or more of extensions, kernel, storage, network.
 type NodeExtensionRequestSpec struct {
-	// Extension locates the image to install.
-	Extension NodeExtension `json:"extension"`
-
-	// NodeGroupSelector narrows the extension to nodes of the named NodeGroups.
+	// Extension locates the single image to install (legacy format, mutually exclusive with nodeName).
+	// Marked x-doc-deprecated in the CRD; use NodeGroupExtensionRequest or per-node NodeExtensionRequest.
 	// +optional
-	NodeGroupSelector NodeGroupSelector `json:"nodeGroupSelector,omitempty"`
+	Extension *NodeExtension `json:"extension,omitempty"`
 
-	// NodeSelector narrows the extension to nodes carrying the given labels.
+	// NodeGroupSelector narrows a legacy extension request to nodes of the named NodeGroups.
+	// Marked x-doc-deprecated in the CRD; use NodeGroupExtensionRequest (spec.nodeGroups) or spec.nodeName.
 	// +optional
-	NodeSelector NodeSelector `json:"nodeSelector,omitempty"`
+	NodeGroupSelector NodeGroupSelector `json:"nodeGroupSelector,omitzero"`
+
+	// NodeSelector narrows a legacy extension request to nodes carrying the given labels.
+	// Marked x-doc-deprecated in the CRD; use NodeGroupExtensionRequest (spec.nodeGroups) or spec.nodeName.
+	// +optional
+	NodeSelector NodeSelector `json:"nodeSelector,omitzero"`
+
+	// NodeName targets a single node by name (immutable; mutually exclusive with legacy extension).
+	// +optional
+	NodeName string `json:"nodeName,omitempty"`
+
+	// Extensions are system extensions (Engine) or registry packages (GenericOS) for this node.
+	// +optional
+	// +kubebuilder:validation:MaxItems=32
+	// +listType=map
+	// +listMapKey=name
+	Extensions []NodeExtension `json:"extensions,omitempty"`
+
+	// Kernel configures kernel modules and sysctl keys on this Deckhouse Engine node.
+	// +optional
+	Kernel *ExtensionKernel `json:"kernel,omitempty"`
+
+	// Storage configures directory bind-mounts on this Deckhouse Engine node.
+	// +optional
+	Storage *ExtensionStorage `json:"storage,omitempty"`
+
+	// Network configures VLAN overlays (static addresses allowed) on this Deckhouse Engine node.
+	// +optional
+	Network *NodeExtensionNetwork `json:"network,omitempty"`
+}
+
+// IsLegacy reports whether this request uses the legacy spec.extension format.
+func (s *NodeExtensionRequestSpec) IsLegacy() bool {
+	return s.Extension != nil
+}
+
+// IsPerNode reports whether this request targets a specific node via spec.nodeName.
+func (s *NodeExtensionRequestSpec) IsPerNode() bool {
+	return s.NodeName != ""
 }
 
 // NodeExtension locates an image the way the registry-packages-proxy locates any package:
@@ -219,18 +259,22 @@ type RequestNodeState string
 const (
 	// RequestNodeStateFailed is a node that refused the request.
 	RequestNodeStateFailed RequestNodeState = "Failed"
+	// RequestNodeStateConflict is a node where this request lost a key conflict to an older request.
+	RequestNodeStateConflict RequestNodeState = "Conflict"
+	// RequestNodeStateCleanupPending is a node waiting for an Absent mount or interface teardown (e.g. EBUSY).
+	RequestNodeStateCleanupPending RequestNodeState = "CleanupPending"
 	// RequestNodeStatePending is a node that has not answered yet.
 	RequestNodeStatePending RequestNodeState = "Pending"
 )
 
-// RequestNodeStatus is one selected node that has not applied a request. NodeExtensionRequest
-// and NodeStaticPodRequest share it.
+// RequestNodeStatus is one selected node that has not applied a request. NodeExtensionRequest,
+// NodeGroupExtensionRequest and NodeStaticPodRequest share it.
 type RequestNodeStatus struct {
 	// Name is the node name.
 	Name string `json:"name"`
 
-	// State is Failed when the node refused the request and Pending while it has not answered.
-	// +kubebuilder:validation:Enum=Pending;Failed
+	// State is Failed, Conflict, CleanupPending or Pending.
+	// +kubebuilder:validation:Enum=Pending;Failed;CleanupPending;Conflict
 	State RequestNodeState `json:"state"`
 
 	// Message is the text the Ready condition gives for this node, cut to 4096 bytes.

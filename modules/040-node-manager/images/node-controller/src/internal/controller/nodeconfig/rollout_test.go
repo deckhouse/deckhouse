@@ -511,7 +511,7 @@ func TestTheBudgetOfABashibleGroupRendersEachNodeWithItsLabels(t *testing.T) {
 	var in clusterInputs
 	in.NodeExtensions, in.NodeExtensionConflicts = settleNERs([]deckhousev1alpha1.NodeExtensionRequest{
 		ner("sds-utils", deckhousev1alpha1.NodeExtensionRequestSpec{
-			Extension:    deckhousev1alpha1.NodeExtension{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
+			Extension:    &deckhousev1alpha1.NodeExtension{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
 			NodeSelector: deckhousev1alpha1.NodeSelector{MatchLabels: map[string]string{"storage": "drbd"}},
 		}),
 	}, noPlatform)

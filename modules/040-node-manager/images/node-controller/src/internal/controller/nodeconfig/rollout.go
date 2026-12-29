@@ -61,6 +61,13 @@ func nodeConfigRolloutInputsChanged(before, after client.Object) bool {
 	if !slices.Equal(oldConfig.Status.Extensions, newConfig.Status.Extensions) {
 		return true
 	}
+	if !slices.Equal(oldConfig.Status.KernelModules, newConfig.Status.KernelModules) ||
+		!slices.Equal(oldConfig.Status.Sysctl, newConfig.Status.Sysctl) ||
+		!slices.Equal(oldConfig.Status.Mounts, newConfig.Status.Mounts) ||
+		!agentCapabilitiesEqual(oldConfig.Status.Agent, newConfig.Status.Agent) ||
+		!networkInterfacesStatusEqual(oldConfig.Status.Network, newConfig.Status.Network) {
+		return true
+	}
 	// nsprOutcomes counts the static pod states and digests off this list, and it is
 	// the only source of those counts: a retry that wrote the manifest moves
 	// nothing else on the object.
@@ -87,6 +94,28 @@ func osImageStatusChanged(a, b *internalv1alpha1.OSImageStatus) bool {
 	}
 
 	return a.Digest != b.Digest || a.RootHash != b.RootHash || a.TrialDigest != b.TrialDigest
+}
+
+func agentCapabilitiesEqual(a, b *internalv1alpha1.AgentStatus) bool {
+	var ca, cb []string
+	if a != nil {
+		ca = a.Capabilities
+	}
+	if b != nil {
+		cb = b.Capabilities
+	}
+	return slices.Equal(ca, cb)
+}
+
+func networkInterfacesStatusEqual(a, b *internalv1alpha1.NetworkStatus) bool {
+	var ia, ib []internalv1alpha1.NetworkInterfaceStatus
+	if a != nil {
+		ia = a.Interfaces
+	}
+	if b != nil {
+		ib = b.Interfaces
+	}
+	return slices.Equal(ia, ib)
 }
 
 // staticPodStatusEqual compares the fields a pass reads: the state and manifest

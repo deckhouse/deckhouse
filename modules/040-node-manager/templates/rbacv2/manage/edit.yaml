@@ -28,7 +28,6 @@ rules:
   - sshcredentials
   - staticinstances
   - containerdintegritypolicies
-  - nodeextensionrequests
   verbs:
   - create
   - update

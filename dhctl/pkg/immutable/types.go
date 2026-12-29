@@ -172,6 +172,7 @@ type route struct {
 	Name     string   `json:"name,omitempty"`
 	Networks []string `json:"networks,omitempty"`
 	Gateway  string   `json:"gateway,omitempty"`
+	Metric   *uint32  `json:"metric,omitempty"`
 }
 
 type networkInterface struct {

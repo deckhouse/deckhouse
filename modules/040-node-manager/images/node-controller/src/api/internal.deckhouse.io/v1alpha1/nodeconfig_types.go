@@ -59,6 +59,12 @@ type NodeConfigStatus struct {
 	// Extensions is the outcome of each configured extension, one entry per extension.
 	// Republished on every pass, and empty when the pass checked nothing.
 	Extensions []ExtensionStatus `json:"extensions,omitempty"`
+	// KernelModules reports each module checked this pass, independently of the extension.
+	KernelModules []KernelModuleStatus `json:"kernelModules,omitempty"`
+	// Sysctl reports each configured non-platform sysctl key checked this pass.
+	Sysctl []SysctlStatus `json:"sysctl,omitempty"`
+	// Mounts reports each cluster-managed extension mount checked this pass.
+	Mounts []MountStatus `json:"mounts,omitempty"`
 	// Units is the outcome of each managed systemd unit (containerd, kubelet and every
 	// unit an extension ships), one entry per unit. Republished on every pass, and empty
 	// when the pass checked nothing.
@@ -95,7 +101,27 @@ type AgentStatus struct {
 	// Version is the build of the agent: a release tag such as v0.1.16, or a short commit
 	// for a development build. For display only.
 	Version string `json:"version,omitempty"`
+	// Capabilities advertised by this node agent build.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
+
+// Capability tokens and per-item lifecycle state constants shared with nodelet.
+const (
+	CapabilityNodeConfigPatchV1 = "NodeConfigPatchV1"
+
+	ExtensionStatePresent = "Present"
+	ExtensionStateAbsent  = "Absent"
+
+	MountStateMounted = "Mounted"
+	MountStateRemoved = "Removed"
+	MountStatePending = "Pending"
+	MountStateFailed  = "Failed"
+
+	NetworkInterfaceStateConfigured = "Configured"
+	NetworkInterfaceStateRemoved    = "Removed"
+	NetworkInterfaceStatePending    = "Pending"
+	NetworkInterfaceStateFailed     = "Failed"
+)
 
 // OSImageStatus is the node's side of an operating system image update: what it runs,
 // what it is trying, and what it has already refused.
@@ -142,6 +168,43 @@ type NetworkStatus struct {
 	ClusterInterface string `json:"clusterInterface,omitempty"`
 	// Address is the address kubelet registered the node with.
 	Address string `json:"address,omitempty"`
+	// Interfaces reports the outcome of each cluster-managed extension network interface.
+	Interfaces []NetworkInterfaceStatus `json:"interfaces,omitempty"`
+}
+
+// KernelModuleStatus describes one module in spec.kernel.modules.
+type KernelModuleStatus struct {
+	Name               string `json:"name"`
+	ObservedGeneration int64  `json:"observedGeneration"`
+	Loaded             bool   `json:"loaded"`
+	Message            string `json:"message,omitempty"`
+}
+
+// SysctlStatus describes one sysctl key checked during a reconcile pass.
+type SysctlStatus struct {
+	Name               string `json:"name"`
+	ObservedGeneration int64  `json:"observedGeneration"`
+	Applied            bool   `json:"applied"`
+	Reason             string `json:"reason,omitempty"`
+	Message            string `json:"message,omitempty"`
+}
+
+// MountStatus describes one extension mount checked during a reconcile pass.
+type MountStatus struct {
+	Name               string `json:"name"`
+	ObservedGeneration int64  `json:"observedGeneration"`
+	State              string `json:"state"`
+	Reason             string `json:"reason,omitempty"`
+	Message            string `json:"message,omitempty"`
+}
+
+// NetworkInterfaceStatus describes one extension network interface checked during a pass.
+type NetworkInterfaceStatus struct {
+	Name               string `json:"name"`
+	ObservedGeneration int64  `json:"observedGeneration"`
+	State              string `json:"state"`
+	Reason             string `json:"reason,omitempty"`
+	Message            string `json:"message,omitempty"`
 }
 
 // ExtensionStatus is the reconcile outcome of one extension.
@@ -278,6 +341,12 @@ type NodeSpec struct {
 	// Registry is the container registry the node talks to directly, without the proxy: a node
 	// bootstrapping the control plane has no proxy yet, and containerd pulls the pause image itself.
 	Registry *Registry `json:"registry,omitempty"`
+	// ExtensionMounts are cluster-managed directory bind-mounts projected from
+	// NodeGroupExtensionRequest and NodeExtensionRequest.
+	ExtensionMounts []ExtensionMount `json:"extensionMounts,omitempty"`
+	// ExtensionNetwork holds cluster-managed VLAN and L3 network overlays projected from
+	// NodeGroupExtensionRequest and NodeExtensionRequest.
+	ExtensionNetwork *ExtensionNetwork `json:"extensionNetwork,omitempty"`
 }
 
 // RegistryPackagesProxy is how the node reaches the registry-packages-proxy.
@@ -396,10 +465,11 @@ type ObjectOwner struct {
 
 // The kinds an ObjectOwner names.
 const (
-	ObjectOwnerKindNodeExtensionRequest = "NodeExtensionRequest"
-	ObjectOwnerKindNodeStaticPodRequest = "NodeStaticPodRequest"
-	ObjectOwnerKindRegistryUpstream     = "RegistryUpstream"
-	ObjectOwnerKindModuleSource         = "ModuleSource"
+	ObjectOwnerKindNodeExtensionRequest      = "NodeExtensionRequest"
+	ObjectOwnerKindNodeGroupExtensionRequest = "NodeGroupExtensionRequest"
+	ObjectOwnerKindNodeStaticPodRequest      = "NodeStaticPodRequest"
+	ObjectOwnerKindRegistryUpstream          = "RegistryUpstream"
+	ObjectOwnerKindModuleSource              = "ModuleSource"
 )
 
 // Maintainers: mirrors the agent's contract (internal/config/types.go in the nodelet
@@ -579,6 +649,35 @@ type Kernel struct {
 	Sysctl map[string]SysctlValue `json:"sysctl,omitempty"`
 	// Modules are the kernel modules to load.
 	Modules []KernelModule `json:"modules,omitempty"`
+	// ModuleOrder specifies the atomic topological load order for kernel modules.
+	ModuleOrder []string `json:"moduleOrder,omitempty"`
+}
+
+// ExtensionMount describes one cluster-managed directory bind-mount entry.
+type ExtensionMount struct {
+	Name        string      `json:"name"`
+	Directory   string      `json:"directory"`
+	BindTo      string      `json:"bindTo"`
+	Mode        string      `json:"mode,omitempty"`
+	State       string      `json:"state"`
+	RequestedBy ObjectOwner `json:"requestedBy"`
+}
+
+// ExtensionNetwork holds cluster-managed VLAN interfaces overlaid onto machine networking.
+type ExtensionNetwork struct {
+	Interfaces []ExtensionNetworkInterface `json:"interfaces,omitempty"`
+}
+
+// ExtensionNetworkInterface describes one cluster-managed VLAN interface.
+type ExtensionNetworkInterface struct {
+	Name        string      `json:"name"`
+	VLAN        NetworkVLAN `json:"vlan"`
+	MTU         *int32      `json:"mtu,omitempty"`
+	DHCP4       bool        `json:"dhcp4,omitempty"`
+	Addresses   []string    `json:"addresses,omitempty"`
+	Routes      []Route     `json:"routes,omitempty"`
+	State       string      `json:"state"`
+	RequestedBy ObjectOwner `json:"requestedBy"`
 }
 
 // KernelModule is a module to load with optional parameters.
@@ -697,6 +796,8 @@ type Route struct {
 	Networks []string `json:"networks,omitempty"`
 	// Gateway is the IP address the networks are reached through.
 	Gateway string `json:"gateway,omitempty"`
+	// Metric is the route priority in the routing table (lower values take precedence).
+	Metric *uint32 `json:"metric,omitempty"`
 }
 
 // Kubelet holds kubelet parameters.

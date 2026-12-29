@@ -23,9 +23,12 @@ import (
 	. "github.com/deckhouse/deckhouse/testing/helm"
 )
 
-// NodeExtensionRequest is an operator's tool and is handed out like NodeGroup.
-// A NodeStaticPodRequest runs any manifest as root on the selected nodes, so
-// users only read it, and only cluster administrators in user-authz.
+// NodeExtensionRequest and NodeGroupExtensionRequest can mutate host-level node
+// configuration (node-root equivalent), so write access is excluded from edit /
+// ClusterEditor and granted only through the dedicated superadmin extensions
+// capability and ClusterAdmin. A NodeStaticPodRequest runs any manifest as root
+// on the selected nodes, so users only read it, and only cluster administrators
+// in user-authz.
 var _ = Describe("Module :: node-manager :: helm template :: request rights", func() {
 	f := SetupHelmConfig(``)
 
@@ -42,14 +45,22 @@ var _ = Describe("Module :: node-manager :: helm template :: request rights", fu
 
 		view := f.KubernetesGlobalResource("ClusterRole", "d8:system-capability:node-manager:view")
 		edit := f.KubernetesGlobalResource("ClusterRole", "d8:system-capability:node-manager:edit")
+		extensions := f.KubernetesGlobalResource("ClusterRole", "d8:system-capability:node-manager:extensions")
 		Expect(view.Exists()).To(BeTrue())
 		Expect(edit.Exists()).To(BeTrue())
+		Expect(extensions.Exists()).To(BeTrue())
 
-		Expect(roleVerbs(view, "deckhouse.io", "nodeextensionrequests")).To(ConsistOf("get", "list", "watch"))
-		Expect(roleVerbs(edit, "deckhouse.io", "nodeextensionrequests")).To(ConsistOf("create", "update", "patch", "delete", "deletecollection"))
+		Expect(extensions.Field(`metadata.labels.rbac\.deckhouse\.io/aggregate-to-cluster-as`).String()).To(Equal("superadmin"))
+
+		for _, resource := range []string{"nodeextensionrequests", "nodegroupextensionrequests"} {
+			Expect(roleVerbs(view, "deckhouse.io", resource)).To(ConsistOf("get", "list", "watch"))
+			Expect(roleVerbs(edit, "deckhouse.io", resource)).To(BeEmpty())
+			Expect(roleVerbs(extensions, "deckhouse.io", resource)).To(ConsistOf("get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"))
+		}
 
 		Expect(roleVerbs(view, "deckhouse.io", "nodestaticpodrequests")).To(ConsistOf("get", "list", "watch"))
 		Expect(roleVerbs(edit, "deckhouse.io", "nodestaticpodrequests")).To(BeEmpty())
+		Expect(roleVerbs(extensions, "deckhouse.io", "nodestaticpodrequests")).To(BeEmpty())
 	})
 
 	It("hands the requests out through the user-authz roles", func() {
@@ -62,9 +73,11 @@ var _ = Describe("Module :: node-manager :: helm template :: request rights", fu
 		Expect(clusterEditor.Exists()).To(BeTrue())
 		Expect(clusterAdmin.Exists()).To(BeTrue())
 
-		Expect(roleVerbs(user, "deckhouse.io", "nodeextensionrequests")).To(ConsistOf("get", "list", "watch"))
-		Expect(roleVerbs(clusterEditor, "deckhouse.io", "nodeextensionrequests")).To(ConsistOf("create", "update", "patch", "delete", "deletecollection"))
-		Expect(roleVerbs(clusterAdmin, "deckhouse.io", "nodeextensionrequests")).To(ConsistOf("get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"))
+		for _, resource := range []string{"nodeextensionrequests", "nodegroupextensionrequests"} {
+			Expect(roleVerbs(user, "deckhouse.io", resource)).To(ConsistOf("get", "list", "watch"))
+			Expect(roleVerbs(clusterEditor, "deckhouse.io", resource)).To(BeEmpty())
+			Expect(roleVerbs(clusterAdmin, "deckhouse.io", resource)).To(ConsistOf("get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"))
+		}
 
 		Expect(roleVerbs(user, "deckhouse.io", "nodestaticpodrequests")).To(BeEmpty())
 		Expect(roleVerbs(clusterEditor, "deckhouse.io", "nodestaticpodrequests")).To(BeEmpty())

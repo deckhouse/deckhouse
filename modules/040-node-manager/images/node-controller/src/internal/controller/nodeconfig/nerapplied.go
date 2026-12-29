@@ -297,6 +297,9 @@ func approvalWait(approvals approvalState) string {
 
 // carriesNER reports whether the node's spec holds the request at the digest it asks for now.
 func carriesNER(config *internalv1alpha1.NodeConfig, ner *deckhousev1alpha1.NodeExtensionRequest) bool {
+	if ner.Spec.Extension == nil {
+		return false
+	}
 	for _, ext := range config.Spec.Extensions {
 		owner := ext.RequestedBy
 		if owner == nil || owner.Kind != internalv1alpha1.ObjectOwnerKindNodeExtensionRequest {

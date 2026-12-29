@@ -272,7 +272,9 @@ spec:
 
                               Укажите `bindTo`. Поля `device`, `partitionSelector` и `filesystem` несовместимы с `directory`.
 
-                              В образе по пути `bindTo` должна быть пустая директория. Если путь отсутствует, узел пропускает запись. Если путь уже указывает на исходную директорию через символическую ссылку, монтирование не требуется.
+                              Если директория по пути `bindTo` уже существует, она должна быть пустой. Если её нет, агент создаёт её внутри существующей директории. На файловой системе, доступной только для чтения, агент использует OverlayFS. Укажите все точки монтирования с общей родительской директорией вместе.
+
+                              Агент не создаёт точки монтирования через символические ссылки, поверх существующих монтирований, непосредственно в `/` или внутри `/usr`, `/opt`, `/dev`, `/proc`, `/sys`, `/run`, `/boot` и `/config`. Если `bindTo` уже указывает на исходную директорию через символическую ссылку, монтирование не требуется.
                           filesystem:
                             description: |
                               Файловая система, которая создаётся на пустом разделе.
@@ -378,6 +380,11 @@ spec:
                               Параметры модуля, передаются `insmod` в указанном порядке, например `debug=1`.
 
                               Изменённый список применяется при следующей загрузке модуля: уже загруженный модуль не перезагружается.
+                    moduleOrder:
+                      description: |
+                        Порядок загрузки модулей ядра из `spec.kernel.modules`.
+
+                        Если список задан, агент загружает модули в указанном в нём порядке. Символы `-` и `_` в именах модулей равнозначны.
                     sysctl:
                       description: |
                         Параметры ядра, которые узел задаёт во время работы. Ключ — имя параметра через точку, например `net.ipv4.ip_forward`.
@@ -386,6 +393,105 @@ spec:
                       additionalProperties:
                         description: |
                           Значение параметра sysctl. Длина значения ограничена, чтобы стоимость вычисления CEL-выражений в CRD оставалась предсказуемой.
+                extensionMounts:
+                  description: |
+                    Директории из `/var`, которые агент монтирует по запросам NodeGroupExtensionRequest и NodeExtensionRequest. Настройки монтирования из `spec.storage` хранятся отдельно.
+                  items:
+                    description: |
+                      Параметры монтирования директории.
+                    properties:
+                      bindTo:
+                        description: |
+                          Путь к точке монтирования на узле.
+                      directory:
+                        description: |
+                          Путь к исходной директории на разделе данных в `/var`.
+                      mode:
+                        description: |
+                          Права доступа к директории в восьмеричной записи. Запись для всех пользователей запрещена.
+                      name:
+                        description: |
+                          Имя монтирования в формате DNS-лейбла длиной до 16 символов.
+                      requestedBy:
+                        description: |
+                          Объект, в котором задана настройка.
+                        properties:
+                          kind:
+                            description: |
+                              Тип объекта.
+                          name:
+                            description: |
+                              Имя объекта.
+                      state:
+                        description: |
+                          Желаемое состояние монтирования. При значении `Present` агент монтирует директорию, а при `Absent` размонтирует её до удаления записи из `spec.extensionMounts`.
+                extensionNetwork:
+                  description: |
+                    Сетевые настройки из NodeGroupExtensionRequest и NodeExtensionRequest. Настройки интерфейсов узла из `spec.network` хранятся отдельно.
+                  properties:
+                    interfaces:
+                      description: |
+                        VLAN-интерфейсы, которыми управляет кластер. Ключом служит имя интерфейса.
+                      items:
+                        description: |
+                          Настройки VLAN-интерфейса.
+                        properties:
+                          addresses:
+                            description: |
+                              Статические IPv4-адреса в формате CIDR. Их можно задать только в NodeExtensionRequest с `spec.nodeName`.
+                          dhcp4:
+                            description: |
+                              Включает DHCPv4 для интерфейса. Агент игнорирует маршруты и настройки DNS, полученные по DHCP.
+                          mtu:
+                            description: |
+                              Значение MTU в байтах.
+                          name:
+                            description: |
+                              Имя виртуального интерфейса длиной до 15 байт.
+                          requestedBy:
+                            description: |
+                              Объект, в котором задана настройка.
+                            properties:
+                              kind:
+                                description: |
+                                  Тип объекта.
+                              name:
+                                description: |
+                                  Имя объекта.
+                          routes:
+                            description: |
+                              Статические маршруты интерфейса.
+                            items:
+                              description: |
+                                Параметры статического маршрута.
+                              properties:
+                                gateway:
+                                  description: |
+                                    IP-адрес шлюза.
+                                metric:
+                                  description: |
+                                    Метрика маршрута (приоритет в таблице маршрутизации). Меньшее значение имеет более высокий приоритет. Если не задана, `systemd-networkd` использует значение по умолчанию (`0` для статических маршрутов).
+                                name:
+                                  description: |
+                                    Название маршрута. Не влияет на его применение.
+                                networks:
+                                  description: |
+                                    Сети назначения в формате CIDR.
+
+                                    Если список пуст, задаётся маршрут по умолчанию для семейства IP-адресов шлюза. В этом случае укажите `gateway`.
+                          state:
+                            description: |
+                              Желаемое состояние интерфейса. При значении `Present` агент настраивает интерфейс, а при `Absent` удаляет его.
+                          vlan:
+                            description: |
+                              Настройки VLAN по стандарту 802.1Q.
+                            properties:
+                              id:
+                                description: |
+                                  Идентификатор VLAN.
+                              link:
+                                description: |
+                                  Имя родительского физического или агрегированного интерфейса узла.
                 network:
                   description: |
                     DNS, NTP, сетевые интерфейсы и маршруты.
@@ -495,6 +601,9 @@ spec:
                                 gateway:
                                   description: |
                                     IP-адрес шлюза.
+                                metric:
+                                  description: |
+                                    Метрика маршрута (приоритет в таблице маршрутизации). Меньшее значение имеет более высокий приоритет. Если не задана, `systemd-networkd` использует значение по умолчанию (`0` для статических маршрутов).
                                 name:
                                   description: |
                                     Метка маршрута. На применение маршрута не влияет.
@@ -647,6 +756,9 @@ spec:
                     version:
                       description: |
                         Версия сборки агента узла.
+                    capabilities:
+                      description: |
+                        Список возможностей (capabilities), поддерживаемых данной сборкой агента узла (например, `NodeConfigPatchV1`).
                 phase:
                   description: |
                     Сводка по узлу.
@@ -745,7 +857,7 @@ spec:
 
                       Ожидание в условии `OSImageUpToDate` публикуется с причиной `Pending`, а различает случаи поле `message`:
 
-                      - `OSImageBaselineUnknown` — на узле нет записи о работающем образе, и обновить его можно только после переустановки;
+                      - `OSImageBaselineUnknown` — устаревший код ожидания: если файла `/config/os-digest` нет, агент продолжает обновление без него и записывает дайджест после первой успешной пробной загрузки в рамках операции `UpgradeEngine`;
                       - `OSImageUpdateDeferred` — обновление ждёт окна обновления;
                       - `OSImageStaged`, `OSImageOnTrial` — узел перезагружается в новый образ или ждёт свои подсистемы, прежде чем подтвердить образ.
                   items:
@@ -912,6 +1024,69 @@ spec:
                           sha256 манифеста в том виде, в каком он опубликован в `spec`, в формате `sha256:<hex>`.
 
                           Заполняется при `state: Written`.
+                kernelModules:
+                  description: |
+                    Результаты последней проверки модулей ядра. Если агент не пытался загрузить модули, список пуст.
+                  items:
+                    description: |
+                      Результат проверки модуля из `spec.kernel.modules`.
+                    properties:
+                      loaded:
+                        description: |
+                          Показывает, загружен ли модуль. Значение `true` означает, что модуль уже был загружен или агент успешно загрузил его командой `insmod`.
+                      message:
+                        description: |
+                          Причина ошибки загрузки модуля.
+                      name:
+                        description: |
+                          Имя модуля из `spec.kernel.modules`.
+                      observedGeneration:
+                        description: |
+                          Поколение NodeConfig, которое проверил агент. При ошибке загрузки оно может отличаться от `status.appliedGeneration`.
+                sysctl:
+                  description: |
+                    Результаты проверки параметров `sysctl` за последний цикл согласования.
+                  items:
+                    description: |
+                      Результат проверки параметра ядра.
+                    properties:
+                      applied:
+                        description: |
+                          Показывает, совпадает ли значение параметра с заданным.
+                      message:
+                        description: |
+                          Причина, по которой агент не смог применить значение.
+                      name:
+                        description: |
+                          Имя параметра `sysctl` с точками в качестве разделителей.
+                      observedGeneration:
+                        description: |
+                          Поколение NodeConfig, которое проверил агент.
+                      reason:
+                        description: |
+                          Код ошибки, например `UnsupportedSysctl` или `ForbiddenSysctl`.
+                mounts:
+                  description: |
+                    Результаты последней проверки монтирований из `spec.extensionMounts`.
+                  items:
+                    description: |
+                      Результат проверки монтирования.
+                    properties:
+                      message:
+                        description: |
+                          Описание ошибки или причины ожидания.
+                      name:
+                        description: |
+                          Имя монтирования.
+                      observedGeneration:
+                        description: |
+                          Поколение NodeConfig, которое проверил агент.
+                      reason:
+                        description: |
+                          Причина ожидания или ошибки, например `CleanupPending`, `ForeignMount` или `ForbiddenPath`.
+                      state:
+                        description: |
+                          Состояние монтирования. Значение `Mounted` означает, что агент смонтировал директорию, `Removed` — размонтировал, `Pending` — ожидает завершения операции, `Failed` — обнаружил ошибку.
                 network:
                   description: |
                     Адрес, с которым узел вошёл в кластер, и интерфейс, с которого этот адрес взят.
@@ -924,6 +1099,28 @@ spec:
                     address:
                       description: |
                         Адрес, с которым kubelet зарегистрировал узел.
+                    interfaces:
+                      description: |
+                        Результаты обработки VLAN-интерфейсов из `spec.extensionNetwork.interfaces`.
+                      items:
+                        description: |
+                          Результат проверки интерфейса.
+                        properties:
+                          message:
+                            description: |
+                              Описание ошибки или причины ожидания.
+                          name:
+                            description: |
+                              Имя VLAN-интерфейса.
+                          observedGeneration:
+                            description: |
+                              Поколение NodeConfig, которое проверил агент.
+                          reason:
+                            description: |
+                              Причина ожидания или ошибки, например `MachineInterfaceConflict` или `PrefixOverlap`.
+                          state:
+                            description: |
+                              Состояние интерфейса. Значение `Configured` означает, что агент настроил интерфейс, `Removed` — удалил, `Pending` — ожидает завершения операции, `Failed` — обнаружил ошибку.
                 lastReconcileTime:
                   description: |
                     Момент, когда узел в последний раз завершил проход согласования.

@@ -60,7 +60,7 @@ func TestTheMutableRenderCarriesOnlyWhatTheAgentDoesThere(t *testing.T) {
 	staticPod := nspr("static-pod", deckhousev1alpha1.NodeStaticPodRequestSpec{})
 	ordered := orderedNSPRs([]deckhousev1alpha1.NodeStaticPodRequest{staticPod})
 	drbd := ner("sds-drbd", deckhousev1alpha1.NodeExtensionRequestSpec{
-		Extension: deckhousev1alpha1.NodeExtension{Name: "drbd", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
+		Extension: &deckhousev1alpha1.NodeExtension{Name: "drbd", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
 	})
 	requests := orderedNERs([]deckhousev1alpha1.NodeExtensionRequest{drbd})
 
@@ -303,7 +303,7 @@ func TestTheMutableDocumentListsThePlatformThenTheRequests(t *testing.T) {
 	}
 	in.NodeExtensions, in.NodeExtensionConflicts = settleNERs([]deckhousev1alpha1.NodeExtensionRequest{
 		ner("sds-utils", deckhousev1alpha1.NodeExtensionRequestSpec{
-			Extension: deckhousev1alpha1.NodeExtension{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
+			Extension: &deckhousev1alpha1.NodeExtension{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
 		}),
 	}, noPlatform)
 
@@ -333,7 +333,7 @@ func TestAPackageRequestSelectsABashibleNodeByItsLabels(t *testing.T) {
 	var in clusterInputs
 	in.NodeExtensions, in.NodeExtensionConflicts = settleNERs([]deckhousev1alpha1.NodeExtensionRequest{
 		ner("sds-utils", deckhousev1alpha1.NodeExtensionRequestSpec{
-			Extension:    deckhousev1alpha1.NodeExtension{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
+			Extension:    &deckhousev1alpha1.NodeExtension{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
 			NodeSelector: deckhousev1alpha1.NodeSelector{MatchLabels: map[string]string{"storage": "drbd"}},
 		}),
 	}, noPlatform)
@@ -351,10 +351,10 @@ func TestABashibleNodeTakesNeitherSystemExtensionsNorKernelModules(t *testing.T)
 	var in clusterInputs
 	in.NodeExtensions, in.NodeExtensionConflicts = settleNERs([]deckhousev1alpha1.NodeExtensionRequest{
 		ner("sds-drbd", deckhousev1alpha1.NodeExtensionRequestSpec{
-			Extension: deckhousev1alpha1.NodeExtension{Name: "drbd", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
+			Extension: &deckhousev1alpha1.NodeExtension{Name: "drbd", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
 		}),
 		ner("gpu-tools", deckhousev1alpha1.NodeExtensionRequestSpec{
-			Extension: deckhousev1alpha1.NodeExtension{Name: "gpu-tools", Digest: otherDigest, Kind: deckhousev1alpha1.ExtensionKindPackage, KernelModules: []deckhousev1alpha1.KernelModule{{Name: "nvidia"}}},
+			Extension: &deckhousev1alpha1.NodeExtension{Name: "gpu-tools", Digest: otherDigest, Kind: deckhousev1alpha1.ExtensionKindPackage, KernelModules: []deckhousev1alpha1.KernelModule{{Name: "nvidia"}}},
 		}),
 	}, noPlatform)
 
@@ -366,7 +366,7 @@ func TestABashibleNodeTakesNeitherSystemExtensionsNorKernelModules(t *testing.T)
 // A bashible node's inputs carry the requests settled for the whole cluster.
 func TestReadMutableInputsSettlesTheRequests(t *testing.T) {
 	request := ner("sds-utils", deckhousev1alpha1.NodeExtensionRequestSpec{
-		Extension: deckhousev1alpha1.NodeExtension{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
+		Extension: &deckhousev1alpha1.NodeExtension{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
 	})
 	cluster := mutableCluster(t, digestsJSON(t, mutableDigests()), &request)
 
@@ -382,7 +382,7 @@ func TestAPassDeliversAPackageWithNobodyToAsk(t *testing.T) {
 	ng := mutableGroup("worker", v1.SystemTypeLegacyMutable)
 	node := nodeInGroup("worker-0", "worker")
 	request := ner("sds-utils", deckhousev1alpha1.NodeExtensionRequestSpec{
-		Extension: deckhousev1alpha1.NodeExtension{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
+		Extension: &deckhousev1alpha1.NodeExtension{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
 	})
 	cl := mutableCluster(t, digestsJSON(t, mutableDigests()), ng, &node, &request)
 	r := &Reconciler{}
@@ -407,11 +407,11 @@ func TestNodesOfOnePassDoNotShareTheirRequestedPackages(t *testing.T) {
 	in.Platform.Extensions[0] = internalv1alpha1.Extension{Name: nodeletExtension, Digest: testNodeletPackageDigest}
 	in.NodeExtensions, in.NodeExtensionConflicts = settleNERs([]deckhousev1alpha1.NodeExtensionRequest{
 		ner("pkg-a", deckhousev1alpha1.NodeExtensionRequestSpec{
-			Extension:    deckhousev1alpha1.NodeExtension{Name: "pkg-a", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
+			Extension:    &deckhousev1alpha1.NodeExtension{Name: "pkg-a", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
 			NodeSelector: deckhousev1alpha1.NodeSelector{MatchLabels: map[string]string{"storage": "a"}},
 		}),
 		ner("pkg-b", deckhousev1alpha1.NodeExtensionRequestSpec{
-			Extension:    deckhousev1alpha1.NodeExtension{Name: "pkg-b", Digest: otherDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
+			Extension:    &deckhousev1alpha1.NodeExtension{Name: "pkg-b", Digest: otherDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
 			NodeSelector: deckhousev1alpha1.NodeSelector{MatchLabels: map[string]string{"storage": "b"}},
 		}),
 	}, in.Platform.Extensions)

@@ -127,6 +127,9 @@ func (r *Reconciler) SetupWatches(w register.Watcher) {
 	// enabled module's crds/ before any Helm run.
 	w.Watches(&deckhousev1alpha1.NodeExtensionRequest{}, allMapper,
 		builder.WithPredicates(predicate.GenerationChangedPredicate{}))
+	// A NodeGroupExtensionRequest change re-renders every node in the matching groups.
+	w.Watches(&deckhousev1alpha1.NodeGroupExtensionRequest{}, allMapper,
+		builder.WithPredicates(predicate.GenerationChangedPredicate{}))
 	// A NodeStaticPodRequest change re-renders every node, and only a spec change
 	// can: the render reads the manifest and the selector. The predicate is what
 	// breaks the loop of this controller's own status writes re-entering its
@@ -312,6 +315,9 @@ func (r *Reconciler) reconcileAllNodes(ctx context.Context, logger logr.Logger) 
 	if err := r.reconcileNERStatuses(ctx, logger, p); err != nil {
 		errs = append(errs, err)
 	}
+	if err := r.reconcilePatchStatuses(ctx, logger, p); err != nil {
+		errs = append(errs, err)
+	}
 	if err := r.reconcileNSPRStatuses(ctx, logger, p); err != nil {
 		errs = append(errs, err)
 	}
@@ -379,17 +385,22 @@ func (r *Reconciler) reconcileNodeObject(ctx context.Context, node *corev1.Node,
 	}
 
 	existing := &internalv1alpha1.NodeConfig{}
-	if err := r.Client.Get(ctx, types.NamespacedName{Name: nodeName}, existing); apierrors.IsNotFound(err) {
+	reader := r.Client.(client.Reader)
+	if r.sources != nil && r.sources.Reader != nil {
+		reader = r.sources.Reader
+	}
+	if err := reader.Get(ctx, types.NamespacedName{Name: nodeName}, existing); apierrors.IsNotFound(err) {
 		existing = nil
 	} else if err != nil {
 		return ctrl.Result{}, fmt.Errorf("get NodeConfig %s: %w", nodeName, err)
 	}
-	spec, err := r.renderNode(ctx, ng, node, existing, p)
+	spec, patchV1Published, err := r.renderNodeWithMeta(ctx, ng, node, existing, p)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 
 	desired := newNodeConfig(ng, node, spec)
+	setPatchV1PublishedAnnotation(desired, patchV1Published)
 	// The disruption answer must be about the object as it now stands: a cache
 	// re-read here returned the pre-patch revision, minting an operation for a
 	// generation the node had already left behind.
@@ -417,23 +428,43 @@ func (r *Reconciler) reconcileNodeObject(ctx context.Context, node *corev1.Node,
 // a Deckhouse Engine group, the agent-only one for a group bashible manages.
 func (r *Reconciler) renderNode(ctx context.Context, ng *v1.NodeGroup, node *corev1.Node,
 	existing *internalv1alpha1.NodeConfig, p *pass) (internalv1alpha1.NodeSpec, error) {
-	var spec internalv1alpha1.NodeSpec
+	spec, _, err := r.renderNodeWithMeta(ctx, ng, node, existing, p)
+	return spec, err
+}
+
+func (r *Reconciler) renderNodeWithMeta(ctx context.Context, ng *v1.NodeGroup, node *corev1.Node,
+	existing *internalv1alpha1.NodeConfig, p *pass) (internalv1alpha1.NodeSpec, bool, error) {
+	var (
+		spec             internalv1alpha1.NodeSpec
+		patchV1Published bool
+	)
 	if IsMutable(ng) {
 		in, err := r.mutableInputs(ctx, p)
 		if err != nil {
-			return internalv1alpha1.NodeSpec{}, fmt.Errorf("read the inputs of a bashible node: %w", err)
+			return internalv1alpha1.NodeSpec{}, false, fmt.Errorf("read the inputs of a bashible node: %w", err)
 		}
-		spec = renderMutableSpec(node, ng.Name, in)
+		spec, patchV1Published = renderMutableSpecForNodeWithMeta(ng, node, existing, in)
 	} else {
 		in, err := r.clusterInputs(ctx, ng, p)
 		if err != nil {
-			return internalv1alpha1.NodeSpec{}, fmt.Errorf("read the inputs of an Engine node: %w", err)
+			return internalv1alpha1.NodeSpec{}, false, fmt.Errorf("read the inputs of an Engine node: %w", err)
 		}
-		spec = renderSpec(ng, node, in)
+		spec, patchV1Published = renderSpecForNodeWithMeta(ng, node, existing, in)
 		spec.OSImage = publishedOSImage(spec, existing)
 	}
 	spec.SystemType = publishedSystemType(spec, existing)
-	return spec, nil
+	return spec, patchV1Published, nil
+}
+
+func setPatchV1PublishedAnnotation(nc *internalv1alpha1.NodeConfig, published bool) {
+	if published {
+		if nc.Annotations == nil {
+			nc.Annotations = make(map[string]string, 1)
+		}
+		nc.Annotations[patchV1PublishedAnnotation] = "true"
+		return
+	}
+	delete(nc.Annotations, patchV1PublishedAnnotation)
 }
 
 // apply creates or patches the object and returns it as it now stands — nil
@@ -453,6 +484,15 @@ func (r *Reconciler) apply(ctx context.Context, ng *v1.NodeGroup, node *corev1.N
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get NodeConfig %s: %w", desired.Name, err)
+	}
+	// Re-compile from the exact live snapshot when this pass already memoised
+	// cluster inputs so capability gating and Absent tombstones never drift
+	// behind the resourceVersion passed to SSA.
+	if p != nil && (len(p.inputs) > 0 || p.mutable != nil) {
+		if freshSpec, freshPublished, rErr := r.renderNodeWithMeta(ctx, ng, node, existing, p); rErr == nil {
+			desired.Spec = freshSpec
+			setPatchV1PublishedAnnotation(desired, freshPublished)
+		}
 	}
 
 	ntp := ownsNTP(ng)
@@ -586,7 +626,7 @@ func nodePublishesFirstObject(ng *v1.NodeGroup, node *corev1.Node) bool {
 
 // patch applies the rendered spec onto the object the slot was granted against.
 func (r *Reconciler) patch(ctx context.Context, ng *v1.NodeGroup, existing, desired *internalv1alpha1.NodeConfig, logger logr.Logger, budget *rolloutBudget) (*internalv1alpha1.NodeConfig, error) {
-	current, err := r.applySpec(ctx, existing, desired.Spec, logger)
+	current, err := r.applySpecWithProvenance(ctx, existing, desired.Spec, desired.Annotations[patchV1PublishedAnnotation] == "true", logger)
 	if current == nil {
 		return nil, err
 	}
@@ -630,7 +670,11 @@ func (r *Reconciler) write(ctx context.Context, existing, updated *internalv1alp
 // fieldManager; a field it applied before and leaves out now is removed. The apply
 // is conditional on the revision read, as write() is.
 func (r *Reconciler) applySpec(ctx context.Context, existing *internalv1alpha1.NodeConfig, spec internalv1alpha1.NodeSpec, logger logr.Logger) (*internalv1alpha1.NodeConfig, error) {
-	applied, err := applyConfiguration(existing, spec)
+	return r.applySpecWithProvenance(ctx, existing, spec, false, logger)
+}
+
+func (r *Reconciler) applySpecWithProvenance(ctx context.Context, existing *internalv1alpha1.NodeConfig, spec internalv1alpha1.NodeSpec, patchV1Published bool, logger logr.Logger) (*internalv1alpha1.NodeConfig, error) {
+	applied, err := applyConfiguration(existing, spec, patchV1Published)
 	if err != nil {
 		return nil, err
 	}
@@ -649,9 +693,10 @@ func (r *Reconciler) applySpec(ctx context.Context, existing *internalv1alpha1.N
 }
 
 // applyConfiguration is the apply request for a spec: the object's name and revision
-// and the spec alone. Marshalled through encoding/json, which honours omitzero, so an
-// empty section is left out rather than applied as {}.
-func applyConfiguration(existing *internalv1alpha1.NodeConfig, spec internalv1alpha1.NodeSpec) (*unstructured.Unstructured, error) {
+// and the spec alone (plus the controller-owned PatchV1 provenance annotation when set).
+// Marshalled through encoding/json, which honours omitzero, so an empty section is left
+// out rather than applied as {}.
+func applyConfiguration(existing *internalv1alpha1.NodeConfig, spec internalv1alpha1.NodeSpec, patchV1Published bool) (*unstructured.Unstructured, error) {
 	raw, err := json.Marshal(spec)
 	if err != nil {
 		return nil, fmt.Errorf("marshal the spec of NodeConfig %s: %w", existing.Name, err)
@@ -664,6 +709,9 @@ func applyConfiguration(existing *internalv1alpha1.NodeConfig, spec internalv1al
 	applied.SetGroupVersionKind(internalv1alpha1.GroupVersion.WithKind("NodeConfig"))
 	applied.SetName(existing.Name)
 	applied.SetResourceVersion(existing.ResourceVersion)
+	if patchV1Published {
+		applied.SetAnnotations(map[string]string{patchV1PublishedAnnotation: "true"})
+	}
 	return applied, nil
 }
 
@@ -684,6 +732,9 @@ func fromUnstructured(in *unstructured.Unstructured, out *internalv1alpha1.NodeC
 // bootstrap token left on the object is a change.
 func specUpToDate(existing, desired *internalv1alpha1.NodeConfig, ownNTP bool) bool {
 	if existing.Spec.Kubelet.BootstrapToken != "" {
+		return false
+	}
+	if existing.Annotations[patchV1PublishedAnnotation] != desired.Annotations[patchV1PublishedAnnotation] {
 		return false
 	}
 	return apiequality.Semantic.DeepEqual(withoutMachineFields(existing.Spec, ownNTP), withoutMachineFields(desired.Spec, ownNTP))

@@ -29,7 +29,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1"
-	deckhousev1alpha1 "github.com/deckhouse/node-controller/api/deckhouse.io/v1alpha1"
 	internalv1alpha1 "github.com/deckhouse/node-controller/api/internal.deckhouse.io/v1alpha1"
 	nodecommon "github.com/deckhouse/node-controller/internal/common"
 )
@@ -52,15 +51,30 @@ func nodeRenderInputsChanged(before, after client.Object) bool {
 	return !maps.Equal(before.GetLabels(), after.GetLabels())
 }
 
-// renderSpec turns a NodeGroup plus cluster state into one node's desired state.
-// On the first master it must differ from the installer payload on exactly three
-// fields (clusterCABundle, serverTLSBootstrap, proxy token); every other field must agree.
+// renderSpec turns a NodeGroup plus cluster state into one node's desired state
+// without an existing NodeConfig snapshot (used for bootstrap rendering and tests).
 func renderSpec(ng *v1.NodeGroup, node *corev1.Node, in clusterInputs) internalv1alpha1.NodeSpec {
-	extraExtensions, extraModules := nodeExtensions(in, deckhousev1alpha1.ExtensionKindSystemExtension, node, ng.Name)
+	return renderSpecForNode(ng, node, nil, in)
+}
+
+// renderSpecForNode turns a NodeGroup plus cluster state and the node's existing
+// NodeConfig (for PatchV1 capability detection, machine network preflight and
+// Absent mount/interface tombstones) into one node's desired state.
+func renderSpecForNode(ng *v1.NodeGroup, node *corev1.Node, existing *internalv1alpha1.NodeConfig, in clusterInputs) internalv1alpha1.NodeSpec {
+	spec, _ := renderSpecForNodeWithMeta(ng, node, existing, in)
+	return spec
+}
+
+func renderSpecForNodeWithMeta(ng *v1.NodeGroup, node *corev1.Node, existing *internalv1alpha1.NodeConfig, in clusterInputs) (internalv1alpha1.NodeSpec, bool) {
+	compiled := compileNodePatches(ng, node, existing, in, nil)
 	staticPods := nodeStaticPods(in.NodeStaticPodRequests, in.NodeStaticPodRequestsRejected, ng.Name)
 
 	kernel := renderKernel(ng)
-	kernel.Modules = extraModules
+	kernel.Modules = compiled.KernelModules
+	kernel.ModuleOrder = compiled.ModuleOrder
+	for k, v := range compiled.Sysctl {
+		kernel.Sysctl[k] = v
+	}
 	runtime := renderContainerRuntime(ng, in, staticPods)
 
 	return internalv1alpha1.NodeSpec{
@@ -69,7 +83,7 @@ func renderSpec(ng *v1.NodeGroup, node *corev1.Node, in clusterInputs) internalv
 		OSImage:              in.OSImage,
 		APIServerEndpoints:   in.APIServerEndpoints,
 		InternalNetworkCIDRs: in.InternalNetworkCIDRs,
-		Extensions:           mergeExtensions(renderExtensions(in.SysextDigests), extraExtensions),
+		Extensions:           mergeExtensions(renderExtensions(in.SysextDigests), compiled.Extensions),
 		StaticPods:           staticPods,
 		// A NodeGroup has no disk field; without a selector the boot path refuses
 		// outright ("neither device nor diskSelector set"). Only a new machine gets
@@ -87,7 +101,9 @@ func renderSpec(ng *v1.NodeGroup, node *corev1.Node, in clusterInputs) internalv
 		Registry:              nodeRegistry(in, runtime.RegistryConfigOwner == internalv1alpha1.RegistryConfigOwnerRegistryAgent),
 		UpdatePolicy:          renderUpdatePolicy(ng),
 		RegistryPackagesProxy: internalv1alpha1.RegistryPackagesProxy{AccessToken: in.RegistryPackagesProxyToken},
-	}
+		ExtensionMounts:       compiled.ExtensionMounts,
+		ExtensionNetwork:      compiled.ExtensionNetwork,
+	}, compiled.HasPatchV1Content
 }
 
 // withoutMachineFields is the part of a spec node-controller owns once the object exists: the

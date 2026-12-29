@@ -100,11 +100,13 @@ type clusterInputs struct {
 	// RegistryRoutes are the other registries the nodes route on their own, arbitrated
 	// once per pass; nodeRegistry decides whether a node gets them.
 	RegistryRoutes registryRoutes
-	// NodeExtensions are the operator's requests in the order their uniqueness contest
-	// ran; the contest is cluster-wide, so it is settled here, once per pass, rather than
-	// once per node. NodeExtensionConflicts says which requests lost the contest.
+	// NodeExtensions are the legacy requests in the order their uniqueness contest
+	// ran; used for nodes that do not advertise NodeConfigPatchV1 yet.
 	NodeExtensions         []*deckhousev1alpha1.NodeExtensionRequest
 	NodeExtensionConflicts map[string]nerConflict
+	// RawNERs and RawNGERs are all extension requests read for per-node PatchV1 compilation.
+	RawNERs  []deckhousev1alpha1.NodeExtensionRequest
+	RawNGERs []deckhousev1alpha1.NodeGroupExtensionRequest
 	// NodeStaticPodRequests are the pods the platform asks kubelet to run outside
 	// the scheduler, in the order their pod contest ran; like the extension
 	// requests that contest is cluster-wide, so it is settled here once per pass
@@ -489,8 +491,15 @@ func (s *sourceReader) readReleaseImages(ctx context.Context, in *clusterInputs)
 	if err != nil {
 		return err
 	}
+	in.RawNERs = ners
 	// The platform's packages contend with Packages alone, which an Engine node never takes.
 	in.NodeExtensions, in.NodeExtensionConflicts = settleNERs(ners, nil)
+
+	ngers, err := s.readNodeGroupExtensionRequests(ctx)
+	if err != nil {
+		return err
+	}
+	in.RawNGERs = ngers
 
 	nsprs, err := s.readNodeStaticPodRequests(ctx)
 	if err != nil {
@@ -681,6 +690,15 @@ func (s *sourceReader) readNodeExtensionRequests(ctx context.Context) ([]deckhou
 	list := &deckhousev1alpha1.NodeExtensionRequestList{}
 	if err := s.Reader.List(ctx, list); err != nil {
 		return nil, fmt.Errorf("list node extension requests: %w", err)
+	}
+	return list.Items, nil
+}
+
+// readNodeGroupExtensionRequests lists all group-level extension patch requests.
+func (s *sourceReader) readNodeGroupExtensionRequests(ctx context.Context) ([]deckhousev1alpha1.NodeGroupExtensionRequest, error) {
+	list := &deckhousev1alpha1.NodeGroupExtensionRequestList{}
+	if err := s.Reader.List(ctx, list); err != nil {
+		return nil, fmt.Errorf("list node group extension requests: %w", err)
 	}
 	return list.Items, nil
 }

@@ -31,6 +31,7 @@ rules:
   - staticinstances
   - containerdintegritypolicies
   - nodeextensionrequests
+  - nodegroupextensionrequests
   # Read only, edit does not write it either: a creator runs any manifest as
   # root on the selected nodes.
   - nodestaticpodrequests
