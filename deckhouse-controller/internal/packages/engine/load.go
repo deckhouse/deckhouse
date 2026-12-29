@@ -26,6 +26,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/cron"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/apps"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/grants"
@@ -35,7 +36,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/registry"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/pkg/log"
-	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 // sharedManagers are the process-wide managers every package object is given.
@@ -43,7 +43,7 @@ type sharedManagers struct {
 	patcher           *objectpatch.ObjectPatcher
 	scheduleManager   *cron.Manager
 	kubeEventsManager kubeeventsmanager.KubeEventsManager
-	metricStorage     metricsstorage.Storage
+	metrics           metrics.Stores
 }
 
 // packageLoader is the core's lifecycle.LoadFunc over the real loader. It reads only the image (the
@@ -77,7 +77,7 @@ func (l *packageLoader) loadApplication(ctx context.Context, image model.Image) 
 	conf.Patcher = l.shared.patcher
 	conf.ScheduleManager = l.shared.scheduleManager
 	conf.KubeEventsManager = l.shared.kubeEventsManager
-	conf.MetricStorage = l.shared.metricStorage
+	conf.Metrics = l.shared.metrics
 	conf.GrantResolver = l.grantResolver
 	conf.GlobalValuesGetter = l.appGlobals
 
@@ -117,7 +117,7 @@ func (l *packageLoader) loadModule(ctx context.Context, image model.Image) (mode
 	conf.Patcher = l.shared.patcher
 	conf.ScheduleManager = l.shared.scheduleManager
 	conf.KubeEventsManager = l.shared.kubeEventsManager
-	conf.MetricStorage = l.shared.metricStorage
+	conf.Metrics = l.shared.metrics
 	conf.GlobalValuesGetter = l.global.GetValues
 	conf.GlobalSettingsGetter = l.global.GetSettings
 
@@ -152,7 +152,7 @@ func loadGlobal(ctx context.Context, shared sharedManagers, onDynamicChange func
 	conf.Patcher = shared.patcher
 	conf.ScheduleManager = shared.scheduleManager
 	conf.KubeEventsManager = shared.kubeEventsManager
-	conf.MetricStorage = shared.metricStorage
+	conf.Metrics = shared.metrics
 	conf.OnDynamicChange = onDynamicChange
 
 	module, err := globalmodule.NewModuleByConfig(conf, logger)

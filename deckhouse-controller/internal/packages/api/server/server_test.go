@@ -91,8 +91,10 @@ func (s *SocketOnlySuite) TestBindsNoTCPPort() {
 }
 
 func (s *SocketOnlySuite) TestMetricsIsNotFoundWithoutStorage() {
-	_, status := s.get("/metrics")
-	s.Equal(http.StatusNotFound, status)
+	for _, path := range []string{"/metrics", "/metrics/hooks"} {
+		_, status := s.get(path)
+		s.Equal(http.StatusNotFound, status, path)
+	}
 }
 
 func (s *SocketOnlySuite) TestReadyzAnswersTheEngineReadiness() {

@@ -52,7 +52,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
 	"github.com/deckhouse/deckhouse/pkg/log"
-	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 type Module struct {
@@ -81,7 +80,7 @@ type Module struct {
 	scheduleManager   schedulemanager.ScheduleManager
 	kubeEventsManager kubeeventsmanager.KubeEventsManager
 
-	metricStorage metricsstorage.Storage
+	metrics metrics.Stores
 
 	// dynamicMu guards dynamicEnabled: global hooks write it, the scheduler reads it through
 	// IsEnabled. A leaf lock (onDynamicChange is called after it is released), so the scheduler
@@ -116,7 +115,7 @@ type Config struct {
 
 	Conversions *conversion.Converter // Schema version converter
 
-	MetricStorage metricsstorage.Storage
+	Metrics metrics.Stores
 
 	Patcher           *objectpatch.ObjectPatcher
 	ScheduleManager   schedulemanager.ScheduleManager
@@ -150,7 +149,7 @@ func NewModuleByConfig(cfg *Config, logger *log.Logger) (*Module, error) {
 
 	m.version = version
 	m.patcher = cfg.Patcher
-	m.metricStorage = cfg.MetricStorage
+	m.metrics = cfg.Metrics
 	m.scheduleManager = cfg.ScheduleManager
 	m.kubeEventsManager = cfg.KubeEventsManager
 	m.onDynamicChange = cfg.OnDynamicChange
@@ -533,7 +532,7 @@ func (m *Module) runHook(ctx context.Context, h hooks.GlobalHook, bctx []bctx.Bi
 
 	started := time.Now()
 	err := m.execHook(ctx, h, bctx, usageLabels)
-	hooks.RecordRun(ctx, m.metricStorage, hooks.GlobalRunMetrics, usageLabels, bctx, allowFailure, time.Since(started), err)
+	hooks.RecordRun(ctx, m.metrics.Controller, hooks.GlobalRunMetrics, usageLabels, bctx, allowFailure, time.Since(started), err)
 
 	return err
 }
@@ -567,13 +566,13 @@ func (m *Module) execHook(ctx context.Context, h hooks.GlobalHook, bctx []bctx.B
 	hookResult, err := h.Execute(ctx, hookVersion, bctx, m.GetName(), hookConfigValues, hookValues, make(map[string]string))
 
 	if hookResult != nil && hookResult.Usage != nil {
-		m.metricStorage.HistogramObserve(metrics.GlobalHookRunSysCPUSeconds, hookResult.Usage.Sys.Seconds(), usageLabels, nil)
-		m.metricStorage.HistogramObserve(metrics.GlobalHookRunUserCPUSeconds, hookResult.Usage.User.Seconds(), usageLabels, nil)
-		m.metricStorage.GaugeSet(metrics.GlobalHookRunMaxRSSBytes, float64(hookResult.Usage.MaxRss)*1024, usageLabels)
+		m.metrics.Controller.HistogramObserve(metrics.GlobalHookRunSysCPUSeconds, hookResult.Usage.Sys.Seconds(), usageLabels, nil)
+		m.metrics.Controller.HistogramObserve(metrics.GlobalHookRunUserCPUSeconds, hookResult.Usage.User.Seconds(), usageLabels, nil)
+		m.metrics.Controller.GaugeSet(metrics.GlobalHookRunMaxRSSBytes, float64(hookResult.Usage.MaxRss)*1024, usageLabels)
 	}
 
 	if hookResult != nil && len(hookResult.Metrics) > 0 {
-		metricsErr := m.metricStorage.ApplyBatchOperations(hookResult.Metrics, hookMetricLabels)
+		metricsErr := m.metrics.Hooks.ApplyBatchOperations(hookResult.Metrics, hookMetricLabels)
 		if metricsErr != nil {
 			return metricsErr
 		}

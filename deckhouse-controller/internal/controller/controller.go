@@ -47,6 +47,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/controller/controllers/moduleconfig"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/controller/pkgsync"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/disk"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/engine/lifecycle/model"
@@ -71,7 +72,6 @@ import (
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/go_lib/dependency/extenders"
 	"github.com/deckhouse/deckhouse/pkg/log"
-	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 const (
@@ -112,7 +112,7 @@ func (m engineModuleManager) IsModuleEnabled(name string) bool {
 }
 
 // Build assembles the manager, the package engine and the shared containers; it starts nothing.
-func Build(ctx context.Context, client *klient.Client, ms metricsstorage.Storage, logger *log.Logger) (*Controller, error) {
+func Build(ctx context.Context, client *klient.Client, stores metrics.Stores, logger *log.Logger) (*Controller, error) {
 	scheme, err := buildSchema()
 	if err != nil {
 		return nil, fmt.Errorf("build schema: %w", err)
@@ -159,11 +159,12 @@ func Build(ctx context.Context, client *klient.Client, ms metricsstorage.Storage
 		ReleaseChannel: app.DefaultReleaseChannel,
 	})
 
-	pkgengine, err := engine.Build(runtime.GetClient(), nil, ms, logger, engine.Config{EnableModuleV2: true})
+	pkgengine, err := engine.Build(runtime.GetClient(), nil, stores, logger, engine.Config{EnableModuleV2: true})
 	if err != nil {
 		return nil, fmt.Errorf("create package engine: %w", err)
 	}
 
+	ms := stores.Controller
 	deckhouseSettings := helpers.NewDeckhouseSettingsContainer(nil, ms)
 	synced := new(sync.WaitGroup)
 	dc := dependency.NewDependencyContainer()

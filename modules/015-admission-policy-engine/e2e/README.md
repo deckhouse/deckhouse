@@ -60,8 +60,7 @@ an FE cluster built from the branch, a cluster-admin kubeconfig on the first mas
 and `kubectl`, `jq`, `curl` and `openssl` in `PATH`.
 
 Each case starts with `tests/common/scripts/ensure-module.sh`.
-The script calls `testing/e2e/lib/module-enabled.sh ensure`, which enables the module through its ModuleConfig
-when it is not Ready and records the original `spec.enabled` in `E2E_STATE_DIR`.
+The script calls `testing/e2e/lib/module-enabled.sh ensure`. If the module needs enabling, it saves the original `spec.enabled` in `E2E_STATE_DIR` and changes it on the ModuleConfig with addon-operator or on the Module with Module v2.
 The script then waits for the Gatekeeper Deployments and the bootstrap of the module.
 The deferred command of each task runs `module-enabled.sh restore`, which puts the value back.
 No other setting of the cluster is changed.

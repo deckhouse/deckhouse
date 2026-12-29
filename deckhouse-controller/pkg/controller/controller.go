@@ -320,7 +320,10 @@ func NewDeckhouseController(
 	dc := dependency.NewDependencyContainer()
 	settingsContainer := helpers.NewDeckhouseSettingsContainer(nil, operator.MetricStorage)
 
-	pkgEngine, err := engine.Build(runtimeManager.GetClient(), operator.ModuleManager, operator.MetricStorage, logger, engine.Config{EnableModuleV2: false})
+	// In classic the package engine only runs applications. Their hook samples share
+	// /metrics with the controller. Addon-operator owns module hooks on /metrics/hooks.
+	stores := metrics.Stores{Controller: operator.MetricStorage, Hooks: operator.MetricStorage}
+	pkgEngine, err := engine.Build(runtimeManager.GetClient(), operator.ModuleManager, stores, logger, engine.Config{EnableModuleV2: false})
 	if err != nil {
 		return nil, fmt.Errorf("create package engine: %w", err)
 	}

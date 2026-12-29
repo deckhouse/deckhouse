@@ -57,7 +57,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/addonutils"
 	"github.com/deckhouse/deckhouse/go_lib/configtools/conversion"
 	"github.com/deckhouse/deckhouse/pkg/log"
-	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 // d8aPrefix is reserved for application objects by the d8a-prefix.deckhouse.io
@@ -126,7 +125,7 @@ type Application struct {
 	scheduleManager   schedulemanager.ScheduleManager
 	kubeEventsManager kubeeventsmanager.KubeEventsManager
 
-	metricStorage metricsstorage.Storage
+	metrics metrics.Stores
 
 	// globalValuesGetter returns the platform global values exposed to helm
 	// templates under .Platform.
@@ -158,7 +157,7 @@ type Config struct {
 	ScheduleManager   schedulemanager.ScheduleManager
 	KubeEventsManager kubeeventsmanager.KubeEventsManager
 
-	MetricStorage metricsstorage.Storage
+	Metrics metrics.Stores
 
 	// GrantResolver resolves cluster resource grants for x-deckhouse-grantable-resource
 	// settings fields. When nil, grant defaulting/validation is disabled.
@@ -200,7 +199,7 @@ func NewAppByConfig(name string, cfg *Config, logger *log.Logger) (*Application,
 	a.patcher = cfg.Patcher
 	a.scheduleManager = cfg.ScheduleManager
 	a.kubeEventsManager = cfg.KubeEventsManager
-	a.metricStorage = cfg.MetricStorage
+	a.metrics = cfg.Metrics
 	a.grantResolver = cfg.GrantResolver
 	if a.grantResolver == nil {
 		a.grantResolver = grants.NoopResolver{}
@@ -807,7 +806,7 @@ func (a *Application) RunHooksByBinding(ctx context.Context, binding shtypes.Bin
 		a.running.Store(true)
 	}
 
-	hooks.RecordPhase(a.metricStorage, a.GetName(), binding, time.Since(started))
+	hooks.RecordPhase(a.metrics.Controller, a.GetName(), binding, time.Since(started))
 
 	return nil
 }
@@ -847,7 +846,7 @@ func (a *Application) runHook(ctx context.Context, h hooks.Hook, bctx []bctx.Bin
 
 	started := time.Now()
 	err := a.execHook(ctx, h, bctx, usageLabels)
-	hooks.RecordRun(ctx, a.metricStorage, hooks.ModuleRunMetrics, usageLabels, bctx, allowFailure, time.Since(started), err)
+	hooks.RecordRun(ctx, a.metrics.Controller, hooks.ModuleRunMetrics, usageLabels, bctx, allowFailure, time.Since(started), err)
 
 	return err
 }
@@ -884,13 +883,13 @@ func (a *Application) execHook(ctx context.Context, h hooks.Hook, bctx []bctx.Bi
 	hookResult, err := h.Execute(ctx, hookVersion, bctx, a.GetName(), hookConfigValues, hookValues, make(map[string]string))
 
 	if hookResult != nil && hookResult.Usage != nil {
-		a.metricStorage.HistogramObserve(metrics.ModuleHookRunSysCPUSeconds, hookResult.Usage.Sys.Seconds(), usageLabels, nil)
-		a.metricStorage.HistogramObserve(metrics.ModuleHookRunUserCPUSeconds, hookResult.Usage.User.Seconds(), usageLabels, nil)
-		a.metricStorage.GaugeSet(metrics.ModuleHookRunMaxRSSBytes, float64(hookResult.Usage.MaxRss)*1024, usageLabels)
+		a.metrics.Controller.HistogramObserve(metrics.ModuleHookRunSysCPUSeconds, hookResult.Usage.Sys.Seconds(), usageLabels, nil)
+		a.metrics.Controller.HistogramObserve(metrics.ModuleHookRunUserCPUSeconds, hookResult.Usage.User.Seconds(), usageLabels, nil)
+		a.metrics.Controller.GaugeSet(metrics.ModuleHookRunMaxRSSBytes, float64(hookResult.Usage.MaxRss)*1024, usageLabels)
 	}
 
 	if hookResult != nil && len(hookResult.Metrics) > 0 {
-		metricsErr := a.metricStorage.ApplyBatchOperations(hookResult.Metrics, hookMetricLabels)
+		metricsErr := a.metrics.Hooks.ApplyBatchOperations(hookResult.Metrics, hookMetricLabels)
 		if metricsErr != nil {
 			return metricsErr
 		}

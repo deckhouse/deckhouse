@@ -130,11 +130,11 @@ search: releaseChannel, стабилизация релизного канала
 
 Модуль развертывает ресурсы мониторинга, которые:
 
-- **Собирают метрики Deckhouse Platform** — собирает метрики из пода `deckhouse` с помощью ресурса PodMonitor, включая:
-  - собственные метрики на порте `4222` через эндпоинт `/metrics`;
-  - пользовательские метрики, генерируемые хуками, через эндпоинт `/metrics/hooks`;
-  - при включённой настройке [`enableProtectedControllerAPI`](configuration.html#parameters-enableprotectedcontrollerapi) Prometheus собирает метрики по тем же путям через HTTPS на порту `4222`. У Module v2 метрики доступны на `/metrics`;
-  - метрики выполнения модулей, хуков и состояния системы.
+- **собирают метрики Deckhouse Platform** с каждого пода `deckhouse`:
+
+  - метрики выполнения модулей;
+  - пользовательские метрики хуков;
+  - показатели состояния системы.
 
 - **Определяют правила оповещений** — предоставляет правила оповещений Prometheus, организованные по следующим категориям:
   - **доступность Deckhouse Platform** — мониторинг состояния подов, готовности и времени работы;
@@ -152,16 +152,29 @@ search: releaseChannel, стабилизация релизного канала
 
 ### Сбор метрик
 
-[PodMonitor](/modules/operator-prometheus/cr.html#podmonitor) собирает метрики с двух эндпоинтов из пода `deckhouse`:
+Prometheus собирает метрики с каждого пода `deckhouse` на порте `4222` [по правилам PodMonitor](/modules/operator-prometheus/cr.html#podmonitor).
 
-1. **Метрики Deckhouse Platform** (`/metrics`) — основные операционные метрики Deckhouse Platform, в том числе:
-   - `deckhouse_live_ticks` — индикатор состояния, увеличивающийся каждые 10 секунд;
-   - `deckhouse_registry_check_errors_total` — неудачные проверки хранилища образов;
-   - `deckhouse_module_hook_run_seconds` — время выполнения хуков модулей;
-   - `deckhouse_tasks_queue_action_duration_seconds` — время обработки очередей задач;
-   - другие операционные метрики.
+По умолчанию [параметр `enableProtectedControllerAPI`](configuration.html#parameters-enableprotectedcontrollerapi) выключен (`false`), и Prometheus использует HTTP. Если параметр включён (`true`), Prometheus использует HTTPS, проверяет сертификат контроллера и передаёт токен своего ServiceAccount.
 
-1. **Метрики хуков** (`/metrics/hooks`) — пользовательские метрики, генерируемые хуками Deckhouse Platform с `honorLabels: true` для сохранения лейблов, специфичных для хуков.
+В классическом режиме и в Module v2 Prometheus опрашивает одни и те же эндпоинты. От эндпоинта зависит, какие значения лейблов `namespace` и `pod` сохраняет Prometheus.
+
+| Эндпоинт | Источник метрик | Обработка лейблов |
+| --- | --- | --- |
+| `/metrics` | Контроллер измеряет время выполнения хуков и потребление ресурсов | При `honorLabels: false` (по умолчанию) лейблы `namespace` и `pod` указывают на под `deckhouse`. Prometheus переименовывает одноимённые лейблы из ответа контроллера в `exported_namespace` и `exported_pod` |
+| `/metrics/hooks` | Глобальные и модульные хуки публикуют пользовательские метрики | При `honorLabels: true` Prometheus сохраняет значения `namespace` и `pod`, заданные хуком |
+
+В классическом режиме хуки приложений публикуют метрики на `/metrics`. Если включён [глобальный параметр `moduleV2Enabled`](/products/kubernetes-platform/documentation/v1/reference/api/global.html#parameters-modulev2enabled), эти метрики доступны на `/metrics/hooks`.
+
+Например, хук приложения задал для метрики лейбл `namespace="shop"`. В классическом режиме эту серию можно найти по фильтру `exported_namespace="shop"`. В Module v2 используйте `namespace="shop"`, поскольку фильтр `namespace="d8-system"` исключит эту серию из результатов.
+
+#### Примеры метрик контроллера
+
+Чтобы проверить работу контроллера и оценить время выполнения хуков, используйте метрики с эндпоинта `/metrics`.
+
+- `deckhouse_live_ticks` - счётчик, который увеличивается каждые 10 секунд.
+- `deckhouse_registry_check_errors_total` - счётчик неудачных проверок доступности хранилища образов контейнеров.
+- `deckhouse_module_hook_run_seconds` - гистограмма времени выполнения хуков модулей и приложений в секундах.
+- `deckhouse_tasks_queue_action_duration_seconds` - гистограмма длительности операций с очередью в секундах. К таким операциям относятся добавление и удаление задач. Метрика доступна только в классическом режиме.
 
 PodMonitor создаётся только при включённом модуле [`operator-prometheus`](/modules/operator-prometheus/), а правила оповещений и дашборды обрабатываются модулем [`prometheus`](/modules/prometheus/).
 

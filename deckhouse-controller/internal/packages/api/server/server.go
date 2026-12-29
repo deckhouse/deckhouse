@@ -28,6 +28,7 @@ import (
 	"k8s.io/client-go/tools/leaderelection"
 	certutil "k8s.io/client-go/util/cert"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root"
 	v1 "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1"
@@ -59,27 +60,25 @@ type Server struct {
 	socket  *socket.Server
 	workers errgroup.Group
 	elector atomic.Pointer[leaderelection.LeaderElector] // set after Start, read by probe handlers
-	metrics metricsstorage.Storage
 	ready   ready
 	logger  *log.Logger
 }
 
 // New builds both transports; nothing is bound until Start. The TCP tree is protected and served
 // over HTTPS when the authorizer is enabled; the socket tree never is.
-func New(metrics metricsstorage.Storage, ready ready, deps v1.Deps, restConfig *rest.Config, logger *log.Logger) (*Server, error) {
+func New(stores metrics.Stores, ready ready, deps v1.Deps, restConfig *rest.Config, logger *log.Logger) (*Server, error) {
 	s := &Server{
 		workers: errgroup.Group{},
-		metrics: metrics,
 		ready:   ready,
 		logger:  logger.Named("api"),
 	}
 
-	authorizer, err := newAuthorizer(restConfig, metrics, s.logger)
+	authorizer, err := newAuthorizer(restConfig, stores.Controller, s.logger)
 	if err != nil {
 		return nil, err
 	}
 
-	rootDeps := root.Deps{Provider: s, Authorizer: authorizer, Logger: s.logger}
+	rootDeps := root.Deps{Provider: s, Metrics: &stores, Authorizer: authorizer, Logger: s.logger}
 	var tlsConfig *tls.Config
 	if authorizer.Enabled() {
 		if tlsConfig, err = newTLSConfig(authorizer, s.logger); err != nil {
@@ -137,7 +136,7 @@ func newTLSConfig(authorizer *api.Authorizer, logger *log.Logger) (*tls.Config, 
 
 // NewSocketOnly builds the private tree on the Unix socket at socketPath and no TCP listener, for a
 // process whose metrics and probes another server owns (addon-operator). Without metrics and an
-// elector, /metrics answers 404 and /readyz reports ready's own answer.
+// elector, both metrics paths return 404 and /readyz reports ready's own answer.
 func NewSocketOnly(socketPath string, ready ready, deps v1.Deps, logger *log.Logger) *Server {
 	s := &Server{
 		workers: errgroup.Group{},
@@ -148,11 +147,6 @@ func NewSocketOnly(socketPath string, ready ready, deps v1.Deps, logger *log.Log
 	s.socket = socket.NewServer(socketPath, root.NewPrivateHandler(deps, root.Deps{Provider: s, Logger: s.logger}), logger)
 
 	return s
-}
-
-// GetMetrics returns the metrics storage for this server.
-func (s *Server) GetMetrics() metricsstorage.Storage {
-	return s.metrics
 }
 
 // Ready reports whether the controller finished its startup converge.

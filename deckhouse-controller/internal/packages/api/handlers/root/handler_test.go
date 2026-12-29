@@ -39,6 +39,7 @@ import (
 	certutil "k8s.io/client-go/util/cert"
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root"
 	v1 "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1"
@@ -84,29 +85,31 @@ func (fakeProvider) DumpSchedulerByName(string) any {
 func newDeps(provider fakeProvider) v1.Deps {
 	return v1.Deps{
 		Packages:     provider,
+		Converge:     convergedProvider{},
 		Queues:       provider,
 		Scheduler:    provider,
 		Requirements: func() map[string]any { return map[string]any{"deckhouseVersion": "dev"} },
 	}
 }
 
-// rootProvider supplies the root routes with metrics and readiness state.
+// rootProvider supplies the readiness state.
 type rootProvider struct {
-	metrics   metricsstorage.Storage
 	elector   *leaderelection.LeaderElector
 	converged bool
 }
-
-func (p rootProvider) GetMetrics() metricsstorage.Storage { return p.metrics }
 
 func (p rootProvider) GetElector() *leaderelection.LeaderElector { return p.elector }
 
 func (p rootProvider) Ready() bool { return p.converged }
 
-// rootDeps backs the root routes with an empty storage, no elector and a finished startup converge.
+// rootDeps backs the root routes with empty metrics stores, no elector and a finished startup converge.
 func rootDeps() root.Deps {
 	return root.Deps{
-		Provider: rootProvider{metrics: metricsstorage.NewMetricStorage(), converged: true},
+		Provider: rootProvider{converged: true},
+		Metrics: &metrics.Stores{
+			Controller: metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()),
+			Hooks:      metricsstorage.NewMetricStorage(metricsstorage.WithNewRegistry()),
+		},
 	}
 }
 
@@ -138,6 +141,7 @@ func TestPublicRouterHidesPackages(t *testing.T) {
 		{give: "/readyz", want: http.StatusOK},
 		{give: "/endpoints", want: http.StatusOK},
 		{give: "/metrics", want: http.StatusOK},
+		{give: "/metrics/hooks", want: http.StatusOK},
 	}
 
 	router := root.NewPublicHandler(newDeps(fakeProvider{}), rootDeps())
@@ -413,6 +417,24 @@ func TestReadyzWithoutLeader(t *testing.T) {
 	assert.Equal(t, "HA mode is enabled but no leader is elected\n", recorder.Body.String())
 }
 
+func TestMetricsEndpoints(t *testing.T) {
+	stores := metrics.NewStores(log.NewNop())
+	deps := root.Deps{Provider: rootProvider{converged: true}, Metrics: &stores}
+	deps.Metrics.Controller.GaugeSet("controller_sample", 1, nil)
+	deps.Metrics.Hooks.GaugeSet("hook_sample", 2, map[string]string{"namespace": "shop", "pod": "api-7"})
+
+	router := root.NewPublicHandler(newDeps(fakeProvider{}), deps)
+	controller := get(t, router, "/metrics")
+	require.Equal(t, http.StatusOK, controller.Code)
+	assert.Contains(t, controller.Body.String(), "controller_sample 1")
+	assert.NotContains(t, controller.Body.String(), "hook_sample")
+
+	hooks := get(t, router, "/metrics/hooks")
+	require.Equal(t, http.StatusOK, hooks.Code)
+	assert.Contains(t, hooks.Body.String(), `hook_sample{namespace="shop",pod="api-7"} 2`)
+	assert.NotContains(t, hooks.Body.String(), "controller_sample")
+}
+
 // TestProtectedRoutes: with protection, only the probes are public and every other route requires its access.
 func TestProtectedRoutes(t *testing.T) {
 	const token = "valid-token"
@@ -444,6 +466,7 @@ func TestProtectedRoutes(t *testing.T) {
 		name        string
 	}{
 		{path: "/metrics", subresource: "prometheus-metrics", name: "deckhouse"},
+		{path: "/metrics/hooks", subresource: "prometheus-metrics", name: "deckhouse"},
 		{path: "/api/v1/converge", subresource: "http", name: "debugSrv"},
 		{path: "/api/v1/queues/dump", subresource: "http", name: "debugSrv"},
 		{path: "/api/v1/scheduler/dump", subresource: "http", name: "debugSrv"},
@@ -457,10 +480,94 @@ func TestProtectedRoutes(t *testing.T) {
 		request.Header.Set("Authorization", "Bearer "+token)
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, request)
-		assert.NotEqual(t, http.StatusUnauthorized, recorder.Code, tt.path)
+		assert.Equal(t, http.StatusOK, recorder.Code, tt.path)
 		assert.Equal(t, tt.subresource, seen.Subresource, tt.path)
 		assert.Equal(t, tt.name, seen.Name, tt.path)
 		assert.Equal(t, "d8-system", seen.Namespace, tt.path)
+	}
+}
+
+// convergedProvider reports a finished converge.
+type convergedProvider struct{}
+
+func (convergedProvider) Converge() any { return map[string]bool{"converged": true} }
+
+// TestOneAccessDoesNotOpenAnother: a client reaches only the routes of the access it holds.
+// Prometheus holds the metrics access, the Upmeter agent holds the debug access.
+func TestOneAccessDoesNotOpenAnother(t *testing.T) {
+	const (
+		prometheus = "dh-test-secret-prometheus"
+		upmeter    = "dh-test-secret-upmeter"
+		admin      = "dh-test-secret-admin"
+		unknown    = "dh-test-secret-unknown"
+	)
+	// Token to the granted subresource and object name. An empty grant allows everything.
+	grants := map[string][2]string{
+		prometheus: {"prometheus-metrics", "deckhouse"},
+		upmeter:    {"http", "debugSrv"},
+		admin:      {},
+	}
+
+	client := fake.NewClientset()
+	client.PrependReactor("create", "tokenreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		review := action.(k8stesting.CreateAction).GetObject().(*authenticationv1.TokenReview).DeepCopy()
+		_, review.Status.Authenticated = grants[review.Spec.Token]
+		review.Status.User.Username = review.Spec.Token
+		return true, review, nil
+	})
+	client.PrependReactor("create", "subjectaccessreviews", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		review := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview).DeepCopy()
+		grant := grants[review.Spec.User]
+		attributes := review.Spec.ResourceAttributes
+		review.Status.Allowed = grant == [2]string{} ||
+			(attributes.Subresource == grant[0] && attributes.Name == grant[1])
+		return true, review, nil
+	})
+
+	apiDeps := newDeps(fakeProvider{})
+	deps := rootDeps()
+	deps.Authorizer = protectedAuthorizer(t, client)
+	router := root.NewPublicHandler(apiDeps, deps)
+
+	status := func(path, token string) int {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+
+		return recorder.Code
+	}
+
+	for _, path := range []string{
+		"/api/v1/converge",
+		"/api/v1/queues/dump",
+		"/api/v1/scheduler/dump",
+		"/api/v1/requirements/dump",
+		"/endpoints",
+		"/debug/pprof/",
+	} {
+		assert.Equal(t, http.StatusOK, status(path, upmeter), path)
+		assert.Equal(t, http.StatusOK, status(path, admin), path)
+		assert.Equal(t, http.StatusForbidden, status(path, prometheus), path)
+		assert.Equal(t, http.StatusUnauthorized, status(path, unknown), path)
+	}
+
+	// Even unrestricted access to the TCP listener must not expose package values.
+	for _, path := range []string{
+		"/api/v1/packages/dump?name=known",
+		"/api/v1/packages/global/dump",
+		"/api/v1/packages/render/known",
+		"/api/v1/packages/snapshots/known",
+	} {
+		assert.Equal(t, http.StatusNotFound, status(path, upmeter), path)
+		assert.Equal(t, http.StatusNotFound, status(path, admin), path)
+	}
+
+	for _, path := range []string{"/metrics", "/metrics/hooks"} {
+		assert.Equal(t, http.StatusOK, status(path, prometheus), path)
+		assert.Equal(t, http.StatusOK, status(path, admin), path)
+		assert.Equal(t, http.StatusForbidden, status(path, upmeter), path)
+		assert.Equal(t, http.StatusUnauthorized, status(path, unknown), path)
 	}
 }
 
@@ -542,4 +649,5 @@ func TestMetricsWithoutStorage(t *testing.T) {
 	router := root.NewPrivateHandler(newDeps(fakeProvider{}), deps)
 
 	assert.Equal(t, http.StatusNotFound, get(t, router, "/metrics").Code)
+	assert.Equal(t, http.StatusNotFound, get(t, router, "/metrics/hooks").Code)
 }

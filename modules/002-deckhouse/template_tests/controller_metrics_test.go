@@ -69,7 +69,7 @@ var _ = Describe("Module :: deckhouse :: controller metrics ::", func() {
 		Expect(controller.Get("ports.#(name==self).containerPort").Int()).To(Equal(int64(4222)))
 	})
 
-	It("only scrapes controller metrics and omits the addon-operator debug port in v2", func() {
+	It("scrapes both metrics paths and omits the addon-operator debug port in Module v2", func() {
 		f.ValuesSet("global.moduleV2Enabled", true)
 		for _, protected := range []bool{false, true} {
 			f.ValuesSet("deckhouse.enableProtectedControllerAPI", protected)
@@ -78,12 +78,20 @@ var _ = Describe("Module :: deckhouse :: controller metrics ::", func() {
 
 			endpoints := f.KubernetesResource("PodMonitor", "d8-monitoring", "deckhouse").
 				Field("spec.podMetricsEndpoints").Array()
-			Expect(endpoints).To(HaveLen(1))
-			Expect(endpoints[0].Get("path").String()).To(Equal("/metrics"))
-			Expect(endpoints[0].Get("port").String()).To(Equal("self"))
-			Expect(endpoints[0].Get("scheme").String() == "https").To(Equal(protected))
-			Expect(endpoints[0].Get("tlsConfig").Exists()).To(Equal(protected))
-			Expect(endpoints[0].Get("bearerTokenSecret").Exists()).To(Equal(protected))
+			Expect(endpoints).To(HaveLen(2))
+			for i, path := range []string{"/metrics", "/metrics/hooks"} {
+				endpoint := endpoints[i]
+				Expect(endpoint.Get("path").String()).To(Equal(path))
+				Expect(endpoint.Get("port").String()).To(Equal("self"))
+				Expect(endpoint.Get("scheme").String() == "https").To(Equal(protected))
+				Expect(endpoint.Get("tlsConfig").Exists()).To(Equal(protected))
+				Expect(endpoint.Get("bearerTokenSecret").Exists()).To(Equal(protected))
+			}
+			Expect(endpoints[0].Get("honorLabels").Bool()).To(BeFalse())
+			Expect(endpoints[0].Get("relabelings.#(targetLabel==scrape_source).replacement").String()).To(Equal("self"))
+			Expect(endpoints[1].Get("honorLabels").Bool()).To(BeTrue())
+			Expect(endpoints[1].Get("relabelings.#(targetLabel==scrape_source).replacement").String()).To(Equal("hooks"))
+			Expect(endpoints[1].Get("metricRelabelings").Exists()).To(BeFalse())
 
 			controller := f.KubernetesResource("Deployment", "d8-system", "deckhouse").
 				Field("spec.template.spec.containers.#(name==deckhouse)")
@@ -115,6 +123,7 @@ var _ = Describe("Module :: deckhouse :: controller metrics ::", func() {
 			"deckhouse_module_helm_seconds_bucket",
 			"deckhouse_module_run_seconds_bucket",
 		))
+		Expect(endpoints[0].Get("honorLabels").Bool()).To(BeFalse())
 		Expect(endpoints[1].Get("honorLabels").Bool()).To(BeTrue())
 		Expect(endpoints[1].Get("relabelings").String()).To(MatchJSON(`[
 			{"regex": "endpoint|container", "action": "labeldrop"},

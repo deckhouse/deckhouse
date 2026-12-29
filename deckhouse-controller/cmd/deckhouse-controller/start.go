@@ -48,6 +48,7 @@ import (
 
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/app"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/hookcache"
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api"
 	apiv1 "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1"
 	apiserver "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/server"
@@ -57,7 +58,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/envconfig"
 	d8requirements "github.com/deckhouse/deckhouse/go_lib/dependency/requirements"
 	"github.com/deckhouse/deckhouse/pkg/log"
-	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 const (
@@ -101,21 +101,14 @@ func start(logger *log.Logger, cfg *app.Config) func(cmd *cobra.Command, args []
 
 		ctx := context.Background()
 
-		metricsStorage := metricsstorage.NewMetricStorage(
-			metricsstorage.WithLogger(logger.Named("metric-storage")),
-		)
-
-		hookMetricStorage := metricsstorage.NewMetricStorage(
-			metricsstorage.WithNewRegistry(),
-			metricsstorage.WithLogger(logger.Named("hook-metric-storage")),
-		)
+		stores := metrics.NewStores(logger)
 
 		// Initialize metric names with the configured prefix
 		shmetrics.InitMetrics(cfg.App.PrometheusMetricsPrefix)
 		// Initialize addon-operator specific metrics
 		admetrics.InitMetrics(cfg.App.PrometheusMetricsPrefix)
 
-		operator := addonoperator.NewAddonOperator(ctx, metricsStorage, hookMetricStorage,
+		operator := addonoperator.NewAddonOperator(ctx, stores.Controller, stores.Hooks,
 			addonoperator.WithConfig(cfg),
 			addonoperator.WithLogger(logger.Named("addon-operator")),
 			addonoperator.WithObjectTransform(hookcache.StripUnusedFields),

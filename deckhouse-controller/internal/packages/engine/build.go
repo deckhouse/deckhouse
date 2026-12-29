@@ -130,7 +130,7 @@ type Engine struct {
 // Build creates the engine with every service it needs. It starts nothing but the core's
 // dispatcher; the scheduler is paused until Boot or Resume. moduleManager is required without
 // EnableModuleV2 and must be nil with it.
-func Build(cli kclient.Client, moduleManager moduleManager, metricStorage metricsstorage.Storage, logger *log.Logger, cfg Config) (*Engine, error) {
+func Build(cli kclient.Client, moduleManager moduleManager, stores metrics.Stores, logger *log.Logger, cfg Config) (*Engine, error) {
 	// With EnableModuleV2 the global values are the engine's own; a module manager would be a
 	// second, disagreeing source of them.
 	if !cfg.EnableModuleV2 && moduleManager == nil {
@@ -146,7 +146,7 @@ func Build(cli kclient.Client, moduleManager moduleManager, metricStorage metric
 	e := &Engine{
 		cfg:                 cfg,
 		logger:              logger,
-		metrics:             metricStorage,
+		metrics:             stores.Controller,
 		scheduleManager:     cron.NewManager(logger),
 		sink:                newStatusSink(),
 		ownsOperatorMetrics: moduleManager == nil,
@@ -165,7 +165,7 @@ func Build(cli kclient.Client, moduleManager moduleManager, metricStorage metric
 		return nil, fmt.Errorf("build object patcher: %w", err)
 	}
 
-	if e.kubeEventsManager, err = buildKubeEventsManager(metricStorage, logger); err != nil {
+	if e.kubeEventsManager, err = buildKubeEventsManager(stores.Controller, logger); err != nil {
 		return nil, fmt.Errorf("build kube events manager: %w", err)
 	}
 
@@ -173,7 +173,7 @@ func Build(cli kclient.Client, moduleManager moduleManager, metricStorage metric
 		patcher:           patcher,
 		scheduleManager:   e.scheduleManager,
 		kubeEventsManager: e.kubeEventsManager,
-		metricStorage:     metricStorage,
+		metrics:           stores,
 	}
 
 	if cfg.EnableModuleV2 {
@@ -200,7 +200,7 @@ func Build(cli kclient.Client, moduleManager moduleManager, metricStorage metric
 	e.scheduler = buildScheduler(cli, moduleManager, e.global, edit, onConvergence, logger)
 
 	// Drift reaches the Current through the callback each Upgrade hands the release's monitor.
-	if e.nelm, err = buildNelmService(e.observed, metricStorage, logger); err != nil {
+	if e.nelm, err = buildNelmService(e.observed, stores.Controller, logger); err != nil {
 		return nil, fmt.Errorf("build nelm service: %w", err)
 	}
 
@@ -249,7 +249,7 @@ func Build(cli kclient.Client, moduleManager moduleManager, metricStorage metric
 				Hooks:            e.hookRouter,
 				Orphans:          orphanPurge{service: orphanService, logger: logger},
 				ModulesNamespace: app.NamespaceDeckhouse,
-				Metrics:          packageGauges(metricStorage),
+				Metrics:          packageGauges(stores.Controller),
 				Logger:           logger,
 			},
 			Releases: e.nelm,

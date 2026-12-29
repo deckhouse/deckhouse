@@ -46,7 +46,6 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/envconfig"
 	d8requirements "github.com/deckhouse/deckhouse/go_lib/dependency/requirements"
 	"github.com/deckhouse/deckhouse/pkg/log"
-	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 // shutdownTimeout bounds flushing telemetry on the way out.
@@ -102,23 +101,21 @@ func startV2(logger *log.Logger) func(cmd *cobra.Command, args []string) error {
 		shmetrics.InitMetrics(metrics.Prefix)
 		admetrics.InitMetrics(metrics.Prefix)
 
-		ms := metricsstorage.NewMetricStorage(
-			metricsstorage.WithLogger(logger.Named("metric-storage")),
-		)
+		stores := metrics.NewStores(logger)
 
 		// Register addon-operator specific metrics
-		if err := metrics.RegisterAddonHookMetrics(ms); err != nil {
+		if err := metrics.RegisterAddonHookMetrics(stores.Controller); err != nil {
 			return fmt.Errorf("register hook metrics: %w", err)
 		}
 
 		// The kube events manager's metrics carry the labels the packages set on their monitors
 		// (namespace: applications only).
 		kubeEventsLabels := []string{metrics.LabelHook, metrics.LabelBinding, metrics.LabelPackage, metrics.LabelNamespace, metrics.LabelQueue, metrics.LabelKind}
-		if err := metrics.RegisterShellOperatorMetrics(ms, kubeEventsLabels); err != nil {
+		if err := metrics.RegisterShellOperatorMetrics(stores.Controller, kubeEventsLabels); err != nil {
 			return fmt.Errorf("register shell operator metrics: %w", err)
 		}
 
-		if err := metrics.RegisterDeckhouseControllerMetrics(ms); err != nil {
+		if err := metrics.RegisterDeckhouseControllerMetrics(stores.Controller); err != nil {
 			return fmt.Errorf("register deckhouse controller metrics: %w", err)
 		}
 
@@ -132,7 +129,7 @@ func startV2(logger *log.Logger) func(cmd *cobra.Command, args []string) error {
 
 		// Build passes ctx to long-lived services. Keep their lifetime independent of the startup span.
 		_, buildSpan := tracer.Start(ctx, "Controller.Build")
-		deckhouse, err := controller.Build(ctx, client, ms, logger)
+		deckhouse, err := controller.Build(ctx, client, stores, logger)
 		buildSpan.End()
 		if err != nil {
 			return fmt.Errorf("create deckhouse controller: %w", err)
@@ -148,7 +145,7 @@ func startV2(logger *log.Logger) func(cmd *cobra.Command, args []string) error {
 			Requirements: d8requirements.DumpValues,
 		}
 
-		server, err := apiserver.New(ms, engine, deps, client.RestConfig(), logger)
+		server, err := apiserver.New(stores, engine, deps, client.RestConfig(), logger)
 		if err != nil {
 			return err
 		}

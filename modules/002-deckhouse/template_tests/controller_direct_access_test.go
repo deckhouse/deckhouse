@@ -134,6 +134,7 @@ var _ = Describe("Module :: deckhouse :: direct controller access ::", func() {
 			{"targetLabel": "scrape_source", "replacement": "self"}
 		]`))
 		Expect(endpoints[0].Get("metricRelabelings").Array()).To(HaveLen(1))
+		Expect(endpoints[0].Get("honorLabels").Bool()).To(BeFalse())
 		Expect(endpoints[1].Get("honorLabels").Bool()).To(BeTrue())
 		Expect(endpoints[1].Get("relabelings").String()).To(MatchJSON(`[
 			{"regex": "endpoint|container", "action": "labeldrop"},

@@ -33,11 +33,11 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"k8s.io/client-go/tools/leaderelection"
 
+	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/metrics"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api"
 	v1 "github.com/deckhouse/deckhouse/deckhouse-controller/internal/packages/api/handlers/root/v1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/envconfig"
 	"github.com/deckhouse/deckhouse/pkg/log"
-	metricsstorage "github.com/deckhouse/deckhouse/pkg/metrics-storage"
 )
 
 // apiPrefix is where the versioned tree is mounted.
@@ -46,6 +46,8 @@ const apiPrefix = "/api/v1"
 // Deps holds the dependencies for root handler.
 type Deps struct {
 	Provider Provider
+	// Metrics is nil when addon-operator serves both endpoints.
+	Metrics *metrics.Stores
 	// Authorizer protects the public tree; when enabled, the leader's listener serves HTTPS.
 	Authorizer *api.Authorizer
 	// LeaderServerCAs holds the roots trusted by the standby's HTTPS probe.
@@ -54,9 +56,8 @@ type Deps struct {
 	Logger *log.Logger
 }
 
-// Provider serves the root routes; GetElector is nil outside HA, GetMetrics nil when socket-only.
+// Provider reports readiness and exposes the leader elector in HA mode.
 type Provider interface {
-	GetMetrics() metricsstorage.Storage
 	GetElector() *leaderelection.LeaderElector
 	Ready() bool
 }
@@ -118,7 +119,13 @@ func newHandler(apiHandler http.Handler, deps Deps, authorizer *api.Authorizer) 
 		r.Get("/endpoints", listRoutes(router))
 	})
 
-	router.With(authorizer.Require(api.AccessMetrics)).Get("/metrics", h.metrics)
+	if deps.Metrics != nil {
+		router.Group(func(r chi.Router) {
+			r.Use(authorizer.Require(api.AccessMetrics))
+			r.Method(http.MethodGet, "/metrics", deps.Metrics.Controller.Handler())
+			r.Method(http.MethodGet, "/metrics/hooks", deps.Metrics.Hooks.Handler())
+		})
+	}
 
 	// The versioned tree protects its own subtrees.
 	router.Mount(apiPrefix, apiHandler)
@@ -133,17 +140,6 @@ func redirectToProfilerIndex(relativePath string) http.HandlerFunc {
 		w.Header().Set("Location", location.String())
 		w.WriteHeader(http.StatusMovedPermanently)
 	}
-}
-
-// metrics serves the metrics storage; 404 without one (another server owns the metrics).
-func (h *handler) metrics(w http.ResponseWriter, req *http.Request) {
-	storage := h.provider.GetMetrics()
-	if storage == nil {
-		http.NotFound(w, req)
-		return
-	}
-
-	storage.Handler().ServeHTTP(w, req)
 }
 
 // alive reports that the process is up and serving.
