@@ -12,14 +12,27 @@ spec:
     resourceRules:
       - apiGroups: [""]
         apiVersions: ["*"]
-        operations: ["CREATE"]
+        operations: ["CREATE", "DELETE"]
         resources: ["namespaces"]
+  matchConditions:
+    - name: 'system-namespaces'
+      expression: >-
+        (request.operation == "CREATE"
+          && object != null && has(object.metadata) && has(object.metadata.name)
+          && (object.metadata.name.startsWith("d8-") || object.metadata.name.startsWith("kube-")))
+        || (request.operation == "DELETE"
+          && oldObject != null && has(oldObject.metadata) && has(oldObject.metadata.name)
+          && oldObject.metadata.name in ["default", "kube-system", "kube-public", "kube-node-lease"])
   validations:
-    - expression: '!(request.userInfo.username != "system:serviceaccount:d8-system:deckhouse"
-        && request.userInfo.username != "dhctl"
-        && (object.metadata.name.startsWith("d8-") || object.metadata.name.startsWith("kube-")))'
+    - expression: >-
+        request.operation != "CREATE"
+        || request.userInfo.username in ["system:serviceaccount:d8-system:deckhouse", "dhctl", "system:sudouser"]
+        || (request.userInfo.username == "system:apiserver" && object.metadata.name.startsWith("kube-"))
       reason: Forbidden
-      messageExpression: '''Creation of system namespaces is forbidden'''
+      messageExpression: "'Creation of system namespaces is forbidden'"
+    - expression: 'request.operation != "DELETE"'
+      reason: Forbidden
+      messageExpression: "'Deletion of system namespace `' + oldObject.metadata.name + '` is forbidden'"
 ---
 apiVersion: {{ include "helm_lib_get_api_version_by_kind" (list . "ValidatingAdmissionPolicyBinding") }}
 kind: ValidatingAdmissionPolicyBinding
@@ -28,7 +41,7 @@ metadata:
   {{- include "helm_lib_module_labels" (list . (dict "app" "deckhouse") ) | nindent 2 }}
 spec:
   policyName: {{ $policyName }}
-  validationActions: [Deny]
+  validationActions: [Deny, Audit]
 
 ---
 {{- $policyName := "label-objects.deckhouse.io" }}
