@@ -24,7 +24,6 @@ import (
 	"time"
 
 	addonmodules "github.com/flant/addon-operator/pkg/module_manager/models/modules"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -203,15 +202,7 @@ func (r *reconciler) handleModuleOverride(ctx context.Context, mpo *v1alpha2.Mod
 		return ctrl.Result{RequeueAfter: defaultRequeueAfter}, nil
 	}
 
-	// the module must be enabled — explicitly by a ModuleConfig or by the bundle default
-	enabled := module.IsCondition(v1alpha1.ModuleConditionEnabledByModuleConfig, corev1.ConditionTrue)
-	// no ModuleConfig yet (the condition is absent or unknown) — fall back to the bundle default
-	if !module.HasCondition(v1alpha1.ModuleConditionEnabledByModuleConfig) ||
-		module.IsCondition(v1alpha1.ModuleConditionEnabledByModuleConfig, corev1.ConditionUnknown) {
-		enabled = module.IsEnabledByBundle(r.edition.Name, r.edition.Bundle)
-	}
-
-	if !enabled {
+	if !module.IsEnabledByConfigOrBundle(r.edition.Name, r.edition.Bundle) {
 		r.log.Debug("module is disabled, skip it", slog.String("name", mpo.Name))
 		if mpo.Status.Message != v1alpha2.ModulePullOverrideMessageModuleDisabled {
 			mpo.Status.Message = v1alpha2.ModulePullOverrideMessageModuleDisabled
