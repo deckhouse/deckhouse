@@ -1,5 +1,5 @@
 document.addEventListener("DOMContentLoaded", function () {
-  function formatCallbackPhone(value) {
+  function formatPhone(value) {
     // Accept ten local digits, or a full number starting with +7, 7 or 8.
     const number = value.replace(/[\s()-]/g, '');
     const match = /^(?:\+7|[78])?(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(number);
@@ -31,8 +31,8 @@ document.addEventListener("DOMContentLoaded", function () {
       this.closeBtn.addEventListener('click', this.closeModal.bind(this));
       this.closeBg.addEventListener('click', this.closeModal.bind(this));
 
-      this.callback = this.wrapper.querySelector('[data-wp-callback]');
-      if (this.callback) return;
+      this.wpForm = this.wrapper.querySelector('[data-wp-form]');
+      if (this.wpForm) return;
 
       this.form = this.wrapper.querySelector('[data-form]');
       this.form.addEventListener('submit', this.submitForm.bind(this));
@@ -70,53 +70,74 @@ document.addEventListener("DOMContentLoaded", function () {
       document.addEventListener(`ik:${this.modalAttr}`, this.openModal.bind(this));
     }
 
-    async loadCallback() {
-      this.callbackRequest?.abort();
-      this.callbackRequest = new AbortController();
-      const { signal } = this.callbackRequest;
-      const { loading, loadError, retry } = this.callback.dataset;
-      this.callback.textContent = loading;
+    async loadWpForm() {
+      this.formRequest?.abort();
+      this.formRequest = new AbortController();
+      const { signal } = this.formRequest;
+      const { wpForm: type, loading, loadError, retry } = this.wpForm.dataset;
+      this.wpForm.textContent = loading;
 
       try {
         const response = await fetch('/wp-admin/admin-ajax.php', {
           method: 'POST',
           body: new URLSearchParams({
             action: 'get_popup_content',
-            popup_name: 'callback',
+            popup_name: type,
             popup_args: '{}',
           }),
           signal,
         });
-        if (!response.ok) throw new Error('Callback unavailable');
+        if (!response.ok) throw new Error('Form unavailable');
         const { success, data } = await response.json();
         if (signal.aborted) return;
 
         // WordPress supplies the markup and a fresh submission token on each opening.
         const template = document.createElement('template');
         template.innerHTML = data?.html || '';
-        const form = template.content.querySelector('form.callback[data-smoothie-form]');
-        if (!success || !form) throw new Error('Invalid callback');
+        const form = template.content.querySelector('form[data-smoothie-form]');
+        if (!success || !form?.classList.contains(type) || !form.elements.smoothie_token?.value) {
+          throw new Error('Invalid WordPress form');
+        }
+        if (this.modalAttr === 'request_access') this.prepareTrial(form);
 
-        this.callback.replaceChildren(template.content);
+        this.wpForm.replaceChildren(template.content);
         this.initializeContacts();
-        this.initializeCallback(form, signal);
-        document.dispatchEvent(new Event('docs:callback-open'));
+        this.initializeWpForm(form, signal);
+        if (type === 'callback') document.dispatchEvent(new Event('docs:callback-open'));
       } catch {
         if (signal.aborted) return;
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = retry;
-        button.addEventListener('click', () => this.loadCallback());
-        this.callback.replaceChildren(loadError, ' ', button);
+        button.addEventListener('click', () => this.loadWpForm());
+        this.wpForm.replaceChildren(loadError, ' ', button);
       }
     }
 
-    initializeCallback(form, signal) {
+    prepareTrial(form) {
+      // Smoothie routes trial requests as demo, but the documentation keeps its own fields.
+      const trial = this.intro.querySelector('[data-trial]');
+      const popup = form.closest('.popup');
+      popup.querySelector('.popup__title').textContent = trial.dataset.title;
+      popup.querySelector('.popup__text').textContent = trial.dataset.description;
+      form.elements.task?.closest('.form-field')?.remove();
+      form.elements.company.required = false;
+      form.elements.company.placeholder = form.elements.company.placeholder.replace(/\s*\*$/, '');
+      for (const input of form.querySelectorAll('input[placeholder]:not([name="_hp"])')) {
+        input.setAttribute('aria-label', input.placeholder);
+      }
+      if (!form.elements.consent_trial_period) {
+        form.elements.consent_personal.closest('.form-consent').after(trial.content.cloneNode(true));
+      }
+      form.elements.consent_trial_period.required = true;
+    }
+
+    initializeWpForm(form, signal) {
       const submit = form.querySelector('[type="submit"]');
       const email = form.elements.email;
       const phone = form.elements.phone;
       phone.addEventListener('blur', () => {
-        const formatted = formatCallbackPhone(phone.value);
+        const formatted = formatPhone(phone.value);
         if (formatted) phone.value = formatted;
       });
 
@@ -130,8 +151,8 @@ document.addEventListener("DOMContentLoaded", function () {
       const required = form.querySelectorAll('[required]');
       let sending = false;
       const update = () => {
-        counter.textContent = task.value.length + '/' + task.maxLength;
-        submit.disabled = sending || !formatCallbackPhone(phone.value) || Array.from(required).some(
+        if (counter && task) counter.textContent = task.value.length + '/' + task.maxLength;
+        submit.disabled = sending || !formatPhone(phone.value) || Array.from(required).some(
           input => input.type === 'checkbox' ? !input.checked : !input.value.trim()
         );
       };
@@ -159,7 +180,7 @@ document.addEventListener("DOMContentLoaded", function () {
         try {
           const body = new FormData(form);
           body.set('action', 'smoothie_form_handler');
-          body.set('phone', formatCallbackPhone(phone.value));
+          body.set('phone', formatPhone(phone.value));
           const params = new URLSearchParams(location.search);
           for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']) {
             const value = params.has('utm_source') ? params.get(key) : readCookie('at_' + key);
@@ -169,10 +190,12 @@ document.addEventListener("DOMContentLoaded", function () {
           const response = await fetch('/wp-admin/admin-ajax.php', { method: 'POST', body });
           const result = await response.json();
           if (response.ok && result.success) {
-            // A confirmed submission still counts if the user closed the modal while waiting.
-            document.dispatchEvent(new CustomEvent('docs:callback-success', {
-              detail: { type: result.data?.type },
-            }));
+            if (this.wpForm.dataset.wpForm === 'callback') {
+              // A confirmed submission still counts if the user closed the modal while waiting.
+              document.dispatchEvent(new CustomEvent('docs:callback-success', {
+                detail: { type: result.data?.type },
+              }));
+            }
             if (!signal.aborted) this.successSubmit();
           } else if (!signal.aborted) {
             this.errorSubmit();
@@ -416,10 +439,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
     openModal(e) {
       e.preventDefault();
-      if (this.callback && this.wrapper.style.display === 'flex') return;
+      if (this.wpForm && this.wrapper.style.display === 'flex') return;
       this.wrapper.style.display = 'flex';
       document.body.classList.add('modal-opened');
-      if (this.callback) this.loadCallback();
+      if (this.wpForm) this.loadWpForm();
 
       // One listener for the whole lifetime, not a new one per opening.
       // .bind() returns a new function each time, so there was nothing to
@@ -444,9 +467,9 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     hideModal() {
-      if (this.callback) {
-        this.callbackRequest.abort();
-        this.callback.replaceChildren();
+      if (this.wpForm) {
+        this.formRequest.abort();
+        this.wpForm.replaceChildren();
       }
       this.wrapper.style.display = 'none';
       this.intro.style.display = 'block';

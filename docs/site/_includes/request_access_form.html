@@ -1,90 +1,21 @@
 <div id="request_access_intro" data-header-form>
+  {%- if page.lang == "ru" %}
+  {% include wp_form.html type="demo" %}
+  <template data-trial
+            data-title="{{ site.data.modal['request-access']['header'][page.lang]['title'] }}"
+            data-description="{{ site.data.modal['request-access']['header'][page.lang]['text'] }}">
+    <div class="form-consent">
+      <input type="checkbox" id="cmConsent_trial_period" value="1" name="consent_trial_period" required="required">
+      <label for="cmConsent_trial_period">
+        <div>Подтверждаю согласие с&nbsp;<a href="https://legal.flant.ru/deckhouse_trialeula_ru" target="_blank">Лицензионным соглашением на&nbsp;пробный период</a>.</div>
+      </label>
+    </div>
+  </template>
+  {%- else %}
   <h3 class="text text_h3 text__form-h3">{{ site.data.modal['request-access']['header'][page.lang]['title']}}</h3>
   <p class="text text__form">{{ site.data.modal['request-access']['header'][page.lang]['text']}}</p>
-  {%- if page.lang == "ru" %}
-  <form class="form form__request" action="https://submit-form.com/ldTmy2Q0" id="request_access_form" data-form>
-  {%- else %}
   <form class="form form__request" action="https://submit-form.com/aTPe2VQh" id="request_access_form" data-form>
-  {%- endif %}
     <input class="form__h0n3y" autocomplete="off" type="text" name="_hp" placeholder="Comment">
-    {%- if page.lang == "ru" %}
-    <input type="hidden" id="language_ru" name="language" value="ru">
-    <div class="form__row form__row-request">
-      <input
-        class="textfield textfield-request"
-        type="text" name="name"
-        placeholder="Имя *" aria-label="Имя *"
-        autocomplete="off" required="required" />
-    </div>
-    <div class="form__row form__row-request">
-      <input
-        class="textfield textfield-request"
-        type="email" name="email"
-        placeholder="Email *" aria-label="Email *"
-        autocomplete="off" required="required" />
-    </div>
-    <div class="form__row form__row-request">
-      <input
-        class="textfield textfield-request"
-        type="tel" name="phone"
-        placeholder="Телефон *" aria-label="Телефон *"
-        autocomplete="off" required="required" />
-    </div>
-    <div class="form__row form__row-request">
-      <input
-        class="textfield textfield-request"
-        type="text" name="company"
-        placeholder="Компания" aria-label="Компания"
-        autocomplete="off" />
-    </div>
-    <div class="form__row form__row-request">
-      <input
-        class="textfield textfield-request"
-        type="text" name="position"
-        placeholder="Должность" aria-label="Должность"
-        autocomplete="off" />
-    </div>
-    <p class="сommunication-method">{{ site.data.modal['request-callback']['communication-method'][page.lang]['title'] }}</p>
-    <div class="preferred-contact">
-      <div class="checkboxes">
-        <input type="checkbox" id="cmEmail" value="email" checked>
-        <label for="cmEmail">Email</label>
-        <input type="checkbox" id="cmPhone" value="phone" checked>
-        <label for="cmPhone">Телефон</label>
-        <input type="checkbox" id="cmTelegram" value="telegram">
-        <label for="cmTelegram">Telegram</label>
-      </div>
-      <input type="hidden" name="preferred_contact" value="">
-      <div class="form__row form__row-request">
-        <input class="textfield textfield-request" type="text" name="telegram_id" placeholder="Telegram ID">
-      </div>
-    </div>
-    <div class="form-consents">
-      <div class="form-consent">
-        <input type="checkbox" id="cmConsentonsent_personal" value="1" name="consent_personal" required="required">
-        <label for="cmConsentonsent_personal">
-          <div>Я&nbsp;даю АО&nbsp;&laquo;Флант&raquo; <a href="/user-data-processing/" target="_blank">согласие на&nbsp;обработку моих персональных данных </a>для цели ответа на&nbsp;мою заявку.</div>
-        </label>
-      </div>
-      <div class="form-consent">
-        <input type="checkbox" id="cmConsent_trial_period" value="1" name="consent_trial_period" required="required">
-        <label for="cmConsent_trial_period">
-          <div>Подтверждаю согласие с&nbsp;<a href="https://legal.flant.ru/deckhouse_trialeula_ru" target="_blank">Лицензионным соглашением на&nbsp;пробный период</a>.</div>
-        </label>
-      </div>
-      <div class="form-consent">
-        <input type="checkbox" id="cmConsentonsent_marketing" value="1" name="consent_marketing">
-        <label for="cmConsentonsent_marketing">
-          <div>Я&nbsp;даю АО&nbsp;&laquo;Флант&raquo; согласие на&nbsp;получение маркетинговых сообщений (о&nbsp;продуктах, сервисах, акциях, мероприятиях и&nbsp;т.п.) и&nbsp;обработку моих персональных данных для указанной цели.</div>
-        </label>
-      </div>
-    </div>
-    <div class="form__row-request">
-      <button class="button button_alt button-request button-request-access" type="submit" disabled>
-        Отправить
-      </button>
-    </div>
-    {%- else %}
     <input type="hidden" id="language_en" name="language" value="en">
     <div class="form__row form__row-request">
       <input
@@ -149,8 +80,8 @@
         Send
       </button>
     </div>
-    {%- endif %}
   </form>
+  {%- endif %}
 </div>
 <div id="request_access_success" data-success-message style="display: none;">
   <h3 class="text text_h3 text_alt">{{ site.data.modal['request-access']['success-message'][page.lang]['title']}}</h3>

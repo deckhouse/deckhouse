@@ -73,18 +73,21 @@ body.modal-opened {
     }
 }
 
-// Only the Russian callback has WordPress content. Keep the existing modal controls.
-.modal-window__wrap:has(.wp-callback) {
-    width: min(892px, 100% - 32px);
-    padding: 40px 16px 16px;
+.modal-window__wrap:has(.wp-form) {
+    width: min(628px, 100% - 32px);
+    padding: 48px 24px 24px;
     border-radius: 0;
+}
 
-    @include breakpoints.min-w(m) {
-        padding: 48px 24px 24px;
+.modal-window__wrap:has([data-wp-form="callback"]) {
+    width: min(892px, 100% - 32px);
+
+    @include breakpoints.max-w(m) {
+        padding: 40px 16px 16px;
     }
 }
 
-.wp-callback {
+.wp-form {
     text-align: left;
     color: #42424c;
     // WordPress maps Onest 400/500 to the files registered here as 300/400.
@@ -107,7 +110,29 @@ body.modal-opened {
         }
     }
 
-    .popup__text { margin-top: 8px; }
+    .popup__text { margin-top: 16px; }
+
+    &[data-wp-form="callback"] .popup__text { margin-top: 8px; }
+
+    form.demo {
+        margin-top: 32px;
+
+        > span {
+            text-align: center;
+            line-height: inherit;
+        }
+
+        .preferred-contact { margin-top: 8px; }
+        .checkboxes {
+            justify-content: center;
+            color: black;
+            gap: .5em 1.5em;
+
+            @include breakpoints.min-w(m) {
+                column-gap: 2em;
+            }
+        }
+    }
 
     form {
         display: grid;
@@ -127,7 +152,9 @@ body.modal-opened {
                 line-height: 19px;
             }
         }
+    }
 
+    form.callback {
         @include breakpoints.min-w(m) {
             grid-template-columns: repeat(2, minmax(0, 1fr));
 
@@ -141,6 +168,14 @@ body.modal-opened {
                 margin-top: 32px;
                 padding-top: 2px;
             }
+
+            .preferred-contact {
+                grid-column: 2;
+                margin-top: 32px;
+            }
+
+            .checkboxes { justify-content: flex-end; }
+            .form-consents { margin-top: 32px; }
         }
     }
 
@@ -201,11 +236,6 @@ body.modal-opened {
         flex-direction: column;
         gap: 8px;
         margin-top: 16px;
-
-        @include breakpoints.min-w(m) {
-            grid-column: 2;
-            margin-top: 32px;
-        }
     }
 
     .checkboxes {
@@ -214,10 +244,6 @@ body.modal-opened {
         gap: 8px 24px;
 
         label { align-items: center; }
-
-        @include breakpoints.min-w(m) {
-            justify-content: flex-end;
-        }
     }
 
     .form-consents {
@@ -228,10 +254,6 @@ body.modal-opened {
         align-items: flex-start;
         gap: 8px;
         margin-top: 24px;
-
-        @include breakpoints.min-w(m) {
-            margin-top: 32px;
-        }
 
         label {
             font-size: 12px;

@@ -1,9 +1,6 @@
 <div id="request_callback_intro" data-header-form>
   {%- if page.lang == "ru" %}
-  <div class="wp-callback" data-wp-callback aria-live="polite"
-       data-loading="Загрузка формы…"
-       data-load-error="Не удалось загрузить форму."
-       data-retry="Попробовать ещё раз"></div>
+  {% include wp_form.html type="callback" %}
   {%- else %}
   <h3 class="text text_h3 text__form-h3">{{ site.data.modal['request-callback']['header'][page.lang]['title']}}</h3>
   <p class="text text__form">{{ site.data.modal['request-callback']['header'][page.lang]['text']}}</p>
