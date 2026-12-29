@@ -252,21 +252,6 @@ groups:
     description:
       en: "`csi-nfs` CSI controller healthcheck"
       ru: "Healthcheck CSI-контроллера модуля `csi-nfs`"
-  - ports: "4230"
-    protocol: TCP
-    description:
-      en: "`csi-nfs` CSI node healthcheck"
-      ru: "Healthcheck CSI-агентов модуля `csi-nfs`"
-  - ports: "4231"
-    protocol: TCP
-    description:
-      en: "`csi-hpe` CSI controller healthcheck"
-      ru: "Healthcheck CSI-контроллера модуля `csi-hpe`"
-  - ports: "4232"
-    protocol: TCP
-    description:
-      en: "`csi-hpe` CSI node healthcheck"
-      ru: "Healthcheck CSI-агентов модуля `csi-hpe`"
   - ports: "4233"
     protocol: TCP
     description:
@@ -282,11 +267,6 @@ groups:
     description:
       en: "`csi-scsi-generic` CSI controller healthcheck"
       ru: "Healthcheck CSI-контроллера модуля `csi-scsi-generic`"
-  - ports: "4238"
-    protocol: TCP
-    description:
-      en: "`csi-scsi-generic` CSI node healthcheck"
-      ru: "Healthcheck CSI-агентов модуля `csi-scsi-generic`"
   - ports: "4240"
     protocol: TCP
     description:
@@ -352,41 +332,6 @@ groups:
     description:
       en: "`csi-ceph` CephFS CSI node healthcheck"
       ru: "Healthcheck CSI-агентов CephFS модуля `csi-ceph`"
-  - ports: "4254"
-    protocol: TCP
-    description:
-      en: "`csi-netapp` CSI controller healthcheck"
-      ru: "Healthcheck CSI-контроллера модуля `csi-netapp`"
-  - ports: "4255"
-    protocol: TCP
-    description:
-      en: "`csi-netapp` CSI node healthcheck"
-      ru: "Healthcheck CSI-агентов модуля `csi-netapp`"
-  - ports: "4256"
-    protocol: TCP
-    description:
-      en: "`csi-netapp` CSI controller metrics"
-      ru: "Метрики CSI-контроллера модуля `csi-netapp`"
-  - ports: "4257"
-    protocol: TCP
-    description:
-      en: "`csi-netapp` CSI controller API port"
-      ru: "Порт API CSI-контроллера модуля `csi-netapp`"
-  - ports: "4258"
-    protocol: TCP
-    description:
-      en: "`csi-huawei` CSI controller webhook port"
-      ru: "Порт вебхука CSI-контроллера модуля `csi-huawei`"
-  - ports: "4259"
-    protocol: TCP
-    description:
-      en: "`csi-huawei` CSI node healthcheck"
-      ru: "Healthcheck CSI-агентов модуля `csi-huawei`"
-  - ports: "4260"
-    protocol: TCP
-    description:
-      en: "`csi-huawei` CSI controller metrics"
-      ru: "Метрики CSI-контроллера модуля `csi-huawei`"
   - ports: "4261"
     protocol: TCP
     description:
@@ -467,11 +412,6 @@ groups:
     description:
       en: "Node agent of alert diagnostics of the `observability` module (`alert-diagnostics-node-agent`): requests of the diagnostics controller and connectivity checks between the agents of the nodes. On the same port, it serves its health probes and metrics on 127.0.0.1"
       ru: "Агент узла автодиагностики алертов модуля `observability` (`alert-diagnostics-node-agent`): запросы контроллера диагностики и проверки связности между агентами узлов. На этом же порту он отвечает на health-пробы и отдаёт метрики на 127.0.0.1"
-  - ports: "4278"
-    protocol: TCP
-    description:
-      en: "`csi-mind-ustor` CSI node healthcheck"
-      ru: "Healthcheck CSI-агентов модуля `csi-mind-ustor`"
   - ports: "4135-4199"
     protocol: TCP
     description:
