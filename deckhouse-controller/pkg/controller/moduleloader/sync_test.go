@@ -34,6 +34,7 @@ import (
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha1"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/apis/deckhouse.io/v1alpha2"
 	moduletypes "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/controller/moduleloader/types"
+	d8edition "github.com/deckhouse/deckhouse/deckhouse-controller/pkg/edition"
 	"github.com/deckhouse/deckhouse/deckhouse-controller/pkg/helpers"
 	"github.com/deckhouse/deckhouse/go_lib/dependency"
 	"github.com/deckhouse/deckhouse/pkg/log"
@@ -108,6 +109,7 @@ func newTestLoader(t *testing.T, inst Installer, objects ...client.Object) *Load
 
 	return &Loader{
 		client:               cl,
+		edition:              &d8edition.Edition{Name: "ce", Bundle: "Default"},
 		logger:               log.NewNop(),
 		installer:            inst,
 		registries:           make(map[string]*addonmodules.Registry),
@@ -310,6 +312,50 @@ func TestRestoreModulesByReleases(t *testing.T) {
 // --- restoreModulesByOverrides ---------------------------------------------
 
 func TestRestoreModulesByOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status corev1.ConditionStatus
+	}{
+		{"missing condition falls back to bundle", ""},
+		{"unknown condition falls back to bundle", corev1.ConditionUnknown},
+		{"explicit disable overrides bundle", corev1.ConditionFalse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DECKHOUSE_NODE_NAME", testNodeName)
+
+			module := testModule("echo", "example", "example")
+			module.Properties.Accessibility = &v1alpha1.ModuleAccessibility{
+				Editions: map[string]v1alpha1.ModuleEdition{
+					"ce": {EnabledInBundles: []string{"Default"}},
+				},
+			}
+			if tc.status != "" {
+				module.Status.Conditions = []v1alpha1.ModuleCondition{{
+					Type:   v1alpha1.ModuleConditionEnabledByModuleConfig,
+					Status: tc.status,
+				}}
+			}
+
+			calls := new(installerCalls)
+			l := newTestLoader(t, newRecordingInstaller(calls, nil),
+				testModuleSource("example", testRepo), module,
+				testReadyMPO("echo", "v1.0.0", testNodeName),
+			)
+
+			require.NoError(t, l.restoreModulesByOverrides(context.Background()))
+
+			if tc.status == corev1.ConditionFalse {
+				assert.Empty(t, calls.restore)
+				assert.NotContains(t, l.registries, "echo")
+				return
+			}
+
+			assert.Equal(t, []installerCall{{"echo", "v1.0.0"}}, calls.restore)
+			require.Contains(t, l.registries, "echo")
+			assert.Equal(t, testRepo, l.registries["echo"].Base)
+		})
+	}
+
 	t.Run("non-embedded module is restored and pinned to its source registry", func(t *testing.T) {
 		t.Setenv("DECKHOUSE_NODE_NAME", testNodeName)
 

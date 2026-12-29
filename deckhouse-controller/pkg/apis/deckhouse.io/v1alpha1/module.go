@@ -260,6 +260,16 @@ func (m *Module) IsEmbedded() bool {
 	return m.Properties.Source == ModuleSourceEmbedded
 }
 
+// IsEnabledByConfigOrBundle uses the bundle default only when ModuleConfig has no known intent.
+func (m *Module) IsEnabledByConfigOrBundle(editionName, bundleName string) bool {
+	if !m.HasCondition(ModuleConditionEnabledByModuleConfig) ||
+		m.IsCondition(ModuleConditionEnabledByModuleConfig, corev1.ConditionUnknown) {
+		return m.IsEnabledByBundle(editionName, bundleName)
+	}
+
+	return m.IsCondition(ModuleConditionEnabledByModuleConfig, corev1.ConditionTrue)
+}
+
 // IsEnabledByBundle checks if the module enabled in the specific edition and bundle
 func (m *Module) IsEnabledByBundle(editionName, bundleName string) bool {
 	if m.Properties.Accessibility == nil {
