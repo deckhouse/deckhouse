@@ -350,19 +350,50 @@ You can lower the severity of these rules in `.pkglint.yaml` (for details, refer
 
 ## Replica limits
 
-The user can change the number of replicas of a Deployment, StatefulSet, or ReplicaSet in the [`spec.resourceRequests`](../../reference/api/cr.html#application-v1alpha1-spec-resourcerequests) field of the Application. If the application can't run with an arbitrary number of replicas, add one of the following annotations to the workload in the templates:
+Users can set the replica count for a Deployment, StatefulSet, or ReplicaSet in the [`spec.resourceRequests`](../../reference/api/cr.html#application-v1alpha1-spec-resourcerequests) field of the Application.
+If the application cannot run with an arbitrary number of replicas, add one of the following annotations to the workload template:
 
-- `packages.deckhouse.io/scale-disabled: "true"`: The number of replicas can't be changed.
-- `packages.deckhouse.io/scale-down-disabled: "true"`: The number of replicas can't be lower than the number set in the templates.
+- `packages.deckhouse.io/scale-disabled: "true"` prevents changes to the replica count.
+- `packages.deckhouse.io/scale-down-disabled: "true"` allows the replica count to stay the same or increase.
 
-The limits are counted from `spec.replicas` of the workload rendered from the templates (`1` if the field isn't set), not from the current number of replicas. For example, if the templates set `replicas: 2` and `scale-down-disabled`, the user can scale the workload to 4 replicas and back to 2, but not to 1. Only the `"true"` value enables a limit.
+If a HorizontalPodAutoscaler from the package manages the replica count, add the selected annotation to its template instead of the workload template.
+The restriction applies only when the annotation value is `"true"`.
 
-If a HorizontalPodAutoscaler from the templates manages the replicas of the workload, add the annotation to the HorizontalPodAutoscaler. Deckhouse Platform sets both `minReplicas` and `maxReplicas` of such a HorizontalPodAutoscaler to the requested number of replicas, and the annotations limit this number:
+### Workload replica limits
 
-- `scale-disabled`: The number must be equal to both `minReplicas` and `maxReplicas`. If they differ, the number of replicas can't be changed.
-- `scale-down-disabled`: The number can't be lower than `minReplicas` (`1` if the field isn't set).
+If the workload template omits `spec.replicas`, Deckhouse Platform uses `1`.
 
-Example:
+On installation, the `packages.deckhouse.io/scale-disabled` annotation allows only the replica count specified in the template.
+On upgrade, the count must also match the workload’s current `spec.replicas` in the cluster.
+If the template and the cluster specify different counts, Deckhouse Platform does not apply the application upgrade.
+
+With `packages.deckhouse.io/scale-down-disabled`, the replica count must be at least the template value on installation.
+On upgrade, it must also be at least the workload’s current `spec.replicas` in the cluster.
+
+For example, the template specifies `replicas: 3`, and a user increases the count to `5` through `spec.resourceRequests`.
+On the next upgrade, Deckhouse Platform rejects a decrease to `4`.
+Removing `replicas` from that entry in `spec.resourceRequests` also blocks the upgrade because it would restore the template value of `3`.
+
+### HorizontalPodAutoscaler limits
+
+In `spec.resourceRequests`, users can specify a replica range with `minReplicas` and `maxReplicas` or a fixed count with `replicas`.
+If `minReplicas` is less than `maxReplicas`, either annotation allows the HorizontalPodAutoscaler to scale the workload within that range based on metrics.
+If a user specifies a positive `replicas` value, Deckhouse Platform sets both `minReplicas` and `maxReplicas` to that value, fixing the replica count.
+
+The `packages.deckhouse.io/scale-disabled` annotation prevents changes to the minimum (`minReplicas`) and maximum (`maxReplicas`) replica counts in the HorizontalPodAutoscaler template.
+If the HorizontalPodAutoscaler already exists, both values must also match its current settings in the cluster.
+The workload’s current `spec.replicas` must be between `minReplicas` and `maxReplicas`, inclusive.
+A fixed replica count must equal both `minReplicas` and `maxReplicas`.
+
+The `packages.deckhouse.io/scale-down-disabled` annotation prevents lowering `minReplicas` below the template value (default `1`).
+If the HorizontalPodAutoscaler already exists, `minReplicas` must also be at least its current value in the cluster.
+The value of `maxReplicas` must be at least the workload’s current `spec.replicas`.
+
+### Example of replica limits
+
+In this example, the `packages.deckhouse.io/scale-down-disabled` annotation applies to two different workloads.
+For the Deployment with the `-web` suffix, it prevents a decrease in the replica count during an application upgrade.
+For the Deployment with the `-api` suffix, the annotation is set on the HorizontalPodAutoscaler, which can scale the workload from 2 to 10 replicas based on metrics.
 
 ```yaml
 apiVersion: apps/v1
@@ -391,7 +422,13 @@ spec:
   # ...
 ```
 
-If `spec.resourceRequests` requests a forbidden number of replicas, Deckhouse Platform doesn't apply the templates, and the objects of the application stay as they were. The Application itself is accepted, because Deckhouse Platform checks the limits when it renders the templates. The conditions of the Application get the `ScalingForbidden` reason, and the condition message names the workload, for example: `Deployment 'd8a-myapp-web' does not allow its replicas to go below 2`.
+### Identifying the cause of a failure
+
+The Kubernetes API accepts the Application, and Deckhouse Platform checks the replica limits before applying the manifests.
+If the replica count or the HorizontalPodAutoscaler settings violate a limit, Deckhouse Platform does not apply the manifests. On upgrade, the existing application objects remain unchanged.
+
+Check `status.conditions` in the Application. The `ScalingForbidden` reason indicates a replica limit violation.
+The message identifies the prohibited change. For example, `Deployment 'd8a-myapp-web' does not allow its replicas to go below 2` means that the Deployment requires at least two replicas.
 
 ## Workload health
 

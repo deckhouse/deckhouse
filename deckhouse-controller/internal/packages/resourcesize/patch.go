@@ -121,12 +121,12 @@ var replicaKinds = map[string]struct{}{
 }
 
 const (
-	// annotationScaleDisabled on a rendered workload or HorizontalPodAutoscaler forbids
+	// AnnotationScaleDisabled on a rendered workload or HorizontalPodAutoscaler forbids
 	// changing the workload's replicas.
-	annotationScaleDisabled = "packages.deckhouse.io/scale-disabled"
-	// annotationScaleDownDisabled on a rendered workload or HorizontalPodAutoscaler forbids
+	AnnotationScaleDisabled = "packages.deckhouse.io/scale-disabled"
+	// AnnotationScaleDownDisabled on a rendered workload or HorizontalPodAutoscaler forbids
 	// lowering the workload's replicas.
-	annotationScaleDownDisabled = "packages.deckhouse.io/scale-down-disabled"
+	AnnotationScaleDownDisabled = "packages.deckhouse.io/scale-down-disabled"
 )
 
 // scalingErrorKey marks the jq error value of a forbidden replicas change, so ScalingError tells
@@ -288,7 +288,7 @@ func autoscalerPatches(request Request) ([]spec.Patch, error) {
 		patches = append(patches, spec.Patch{
 			Match: spec.ResourceMatcher{Groups: []string{"autoscaling"}, Kinds: []string{"HorizontalPodAutoscaler"}},
 			Type:  spec.PatchTypeJQ,
-			Patch: fmt.Sprintf(hpaProgram, kind, name, bounds.lower, bounds.upper, bounds.set, annotationScaleDisabled, annotationScaleDownDisabled, scalingErrorKey),
+			Patch: fmt.Sprintf(hpaProgram, kind, name, bounds.lower, bounds.upper, bounds.set, AnnotationScaleDisabled, AnnotationScaleDownDisabled, scalingErrorKey),
 		})
 	}
 
@@ -507,7 +507,7 @@ func jqProgram(request Request) (string, error) {
 			return "", fmt.Errorf("kind does not have replicas")
 		}
 
-		steps = append(steps, fmt.Sprintf(replicasProgram, *request.Replicas, annotationScaleDisabled, annotationScaleDownDisabled, scalingErrorKey))
+		steps = append(steps, fmt.Sprintf(replicasProgram, *request.Replicas, AnnotationScaleDisabled, AnnotationScaleDownDisabled, scalingErrorKey))
 	}
 
 	for _, container := range request.Containers {

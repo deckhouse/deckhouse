@@ -352,19 +352,50 @@ Kubernetes заполняет в этом Secret ключи `ca.crt`, `namespace
 
 ## Ограничение числа реплик
 
-Пользователь может изменить число реплик Deployment, StatefulSet или ReplicaSet [в поле `spec.resourceRequests`](../../reference/api/cr.html#application-v1alpha1-spec-resourcerequests) ресурса Application. Если приложение не может работать с произвольным числом реплик, добавьте к рабочей нагрузке в шаблонах одну из аннотаций:
+Пользователь может задать число реплик Deployment, StatefulSet или ReplicaSet [в поле `spec.resourceRequests`](../../reference/api/cr.html#application-v1alpha1-spec-resourcerequests) объекта Application.
+Если приложение не может работать с произвольным числом реплик, добавьте в шаблон рабочей нагрузки одну из аннотаций:
 
-- `packages.deckhouse.io/scale-disabled: "true"` — число реплик нельзя изменить;
-- `packages.deckhouse.io/scale-down-disabled: "true"` — число реплик нельзя сделать меньше заданного в шаблонах.
+- `packages.deckhouse.io/scale-disabled: "true"` — запрещает изменять число реплик.
+- `packages.deckhouse.io/scale-down-disabled: "true"` — разрешает сохранить или увеличить число реплик.
 
-Ограничения отсчитываются от значения `spec.replicas` рабочей нагрузки в шаблонах (`1`, если поле не задано), а не от текущего числа реплик. Например, если в шаблонах заданы `replicas: 2` и `scale-down-disabled`, пользователь может увеличить число реплик до 4 и вернуть его к 2, но не может уменьшить до 1. Ограничение включает только значение `"true"`.
+Если числом реплик управляет HorizontalPodAutoscaler из пакета, добавьте выбранную аннотацию в его шаблон вместо шаблона рабочей нагрузки.
+Ограничение действует только при значении аннотации `"true"`.
 
-Если репликами рабочей нагрузки управляет HorizontalPodAutoscaler из шаблонов, добавьте аннотацию к HorizontalPodAutoscaler. Deckhouse Platform задаёт запрошенное число реплик и в `minReplicas`, и в `maxReplicas` такого HorizontalPodAutoscaler, а аннотации ограничивают это число:
+### Ограничения для рабочей нагрузки
 
-- `scale-disabled` — число должно совпадать и с `minReplicas`, и с `maxReplicas`. Если они различаются, число реплик изменить нельзя;
-- `scale-down-disabled` — число не может быть меньше `minReplicas` (`1`, если поле не задано).
+Если в шаблоне рабочей нагрузки нет поля `spec.replicas`, Deckhouse Platform использует значение `1`.
 
-Пример:
+При установке приложения аннотация `packages.deckhouse.io/scale-disabled` разрешает только число реплик из шаблона.
+При обновлении оно также должно совпадать с текущим значением `spec.replicas` рабочей нагрузки в кластере.
+Если значения в шаблоне и в кластере различаются, Deckhouse Platform не применит обновление приложения.
+
+Если задана аннотация `packages.deckhouse.io/scale-down-disabled`, при установке число реплик должно быть не меньше значения из шаблона.
+При обновлении оно также должно быть не меньше текущего значения `spec.replicas` рабочей нагрузки в кластере.
+
+Например, в шаблоне указано `replicas: 3`, а пользователь увеличил число реплик до `5` через `spec.resourceRequests`.
+При следующем обновлении Deckhouse Platform отклонит попытку уменьшить число реплик до `4`.
+Если пользователь удалит поле `replicas` из этой записи `spec.resourceRequests`, обновление также не применится, поскольку это вернуло бы число реплик к `3`.
+
+### Ограничения для HorizontalPodAutoscaler
+
+В `spec.resourceRequests` пользователь может задать диапазон числа реплик с помощью `minReplicas` и `maxReplicas` или фиксированное число реплик с помощью `replicas`.
+Если `minReplicas` меньше `maxReplicas`, HorizontalPodAutoscaler может менять число реплик по метрикам в этих пределах при любой из двух аннотаций.
+Если пользователь указывает положительное значение `replicas`, Deckhouse Platform присваивает его и `minReplicas`, и `maxReplicas`. Число реплик становится фиксированным.
+
+Если задана аннотация `packages.deckhouse.io/scale-disabled`, минимальное (`minReplicas`) и максимальное (`maxReplicas`) число реплик должны совпадать со значениями в шаблоне HorizontalPodAutoscaler.
+Если HorizontalPodAutoscaler уже существует, значения этих полей также должны совпадать с текущими значениями в кластере.
+Текущее значение `spec.replicas` рабочей нагрузки должно быть не меньше `minReplicas` и не больше `maxReplicas`.
+Задать фиксированное число реплик можно, только если оно равно и `minReplicas`, и `maxReplicas`.
+
+Аннотация `packages.deckhouse.io/scale-down-disabled` требует, чтобы значение `minReplicas` было не меньше значения в шаблоне (по умолчанию `1`).
+Если HorizontalPodAutoscaler уже существует, `minReplicas` также не может быть меньше текущего значения этого поля в кластере.
+Значение `maxReplicas` должно быть не меньше текущего значения `spec.replicas` рабочей нагрузки.
+
+### Пример ограничения числа реплик
+
+В примере аннотация `packages.deckhouse.io/scale-down-disabled` задана для двух разных рабочих нагрузок.
+Для Deployment с суффиксом `-web` она запрещает уменьшать число реплик при обновлении приложения.
+Для Deployment с суффиксом `-api` аннотация указана в шаблоне HorizontalPodAutoscaler, который меняет число реплик в пределах от 2 до 10 в зависимости от метрик.
 
 ```yaml
 apiVersion: apps/v1
@@ -393,7 +424,13 @@ spec:
   # ...
 ```
 
-Если в `spec.resourceRequests` запрошено запрещённое число реплик, Deckhouse Platform не применяет шаблоны, и объекты приложения остаются прежними. Сам ресурс Application при этом принимается: Deckhouse Platform проверяет ограничения при рендеринге шаблонов. Условия Application получают причину `ScalingForbidden`, а сообщение условия называет рабочую нагрузку, например: `Deployment 'd8a-myapp-web' does not allow its replicas to go below 2`.
+### Как определить причину отказа
+
+API Kubernetes принимает Application, а Deckhouse Platform проверяет ограничения перед применением манифестов.
+Если число реплик или настройки HorizontalPodAutoscaler нарушают ограничение, Deckhouse Platform не применяет манифесты. При обновлении существующие объекты приложения остаются без изменений.
+
+Проверьте `status.conditions` в Application. Причина `ScalingForbidden` указывает на нарушение ограничения.
+В сообщении указано, какое изменение запрещено. Например, `Deployment 'd8a-myapp-web' does not allow its replicas to go below 2` означает, что для этого Deployment нельзя задать меньше двух реплик.
 
 ## Состояние рабочих нагрузок
 

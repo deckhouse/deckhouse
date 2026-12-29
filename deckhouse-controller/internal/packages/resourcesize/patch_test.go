@@ -510,7 +510,7 @@ func TestScalingErrorIgnoresOtherErrors(t *testing.T) {
 
 func TestPatchesRefuseScalingWhenScaleDisabled(t *testing.T) {
 	for _, requested := range []int32{1, 5} {
-		deployment := scalableDeployment(t, "replicas: 3", map[string]string{annotationScaleDisabled: "true"})
+		deployment := scalableDeployment(t, "replicas: 3", map[string]string{AnnotationScaleDisabled: "true"})
 
 		err := apply(t, []*unstructured.Unstructured{deployment}, []Request{{
 			Kind:     "Deployment",
@@ -522,7 +522,7 @@ func TestPatchesRefuseScalingWhenScaleDisabled(t *testing.T) {
 }
 
 func TestPatchesRefuseScalingDownWhenScaleDownDisabled(t *testing.T) {
-	deployment := scalableDeployment(t, "replicas: 3", map[string]string{annotationScaleDownDisabled: "true"})
+	deployment := scalableDeployment(t, "replicas: 3", map[string]string{AnnotationScaleDownDisabled: "true"})
 
 	err := apply(t, []*unstructured.Unstructured{deployment}, []Request{{
 		Kind:     "Deployment",
@@ -533,7 +533,7 @@ func TestPatchesRefuseScalingDownWhenScaleDownDisabled(t *testing.T) {
 }
 
 func TestPatchesScaleUpWhenScaleDownDisabled(t *testing.T) {
-	deployment := scalableDeployment(t, "replicas: 3", map[string]string{annotationScaleDownDisabled: "true"})
+	deployment := scalableDeployment(t, "replicas: 3", map[string]string{AnnotationScaleDownDisabled: "true"})
 
 	err := apply(t, []*unstructured.Unstructured{deployment}, []Request{{
 		Kind:     "Deployment",
@@ -546,7 +546,7 @@ func TestPatchesScaleUpWhenScaleDownDisabled(t *testing.T) {
 
 // Asking for the chart's own value changes nothing, so neither guard objects.
 func TestPatchesKeepChartReplicasUnderGuards(t *testing.T) {
-	for _, annotation := range []string{annotationScaleDisabled, annotationScaleDownDisabled} {
+	for _, annotation := range []string{AnnotationScaleDisabled, AnnotationScaleDownDisabled} {
 		deployment := scalableDeployment(t, "replicas: 3", map[string]string{annotation: "true"})
 
 		err := apply(t, []*unstructured.Unstructured{deployment}, []Request{{
@@ -562,8 +562,8 @@ func TestPatchesKeepChartReplicasUnderGuards(t *testing.T) {
 // Only the exact value "true" arms a guard.
 func TestPatchesIgnoreGuardsNotSetToTrue(t *testing.T) {
 	deployment := scalableDeployment(t, "replicas: 3", map[string]string{
-		annotationScaleDisabled:     "false",
-		annotationScaleDownDisabled: "True",
+		AnnotationScaleDisabled:     "false",
+		AnnotationScaleDownDisabled: "True",
 	})
 
 	err := apply(t, []*unstructured.Unstructured{deployment}, []Request{{
@@ -577,7 +577,7 @@ func TestPatchesIgnoreGuardsNotSetToTrue(t *testing.T) {
 
 // A chart that leaves replicas unset runs one, as Kubernetes defaults it.
 func TestPatchesTreatUnsetReplicasAsOne(t *testing.T) {
-	deployment := scalableDeployment(t, "", map[string]string{annotationScaleDownDisabled: "true"})
+	deployment := scalableDeployment(t, "", map[string]string{AnnotationScaleDownDisabled: "true"})
 
 	err := apply(t, []*unstructured.Unstructured{deployment}, []Request{{
 		Kind:     "Deployment",
@@ -586,7 +586,7 @@ func TestPatchesTreatUnsetReplicasAsOne(t *testing.T) {
 	}})
 	requireScalingError(t, err, "Deployment 'controller' does not allow its replicas to go below 1")
 
-	deployment = scalableDeployment(t, "", map[string]string{annotationScaleDownDisabled: "true"})
+	deployment = scalableDeployment(t, "", map[string]string{AnnotationScaleDownDisabled: "true"})
 
 	err = apply(t, []*unstructured.Unstructured{deployment}, []Request{{
 		Kind:     "Deployment",
@@ -951,14 +951,14 @@ func requirePinned(t *testing.T, autoscaler *unstructured.Unstructured, replicas
 // target, which changes the replicas all the same.
 func TestPatchesRefuseScalingWhenHorizontalPodAutoscalerScaleDisabled(t *testing.T) {
 	for _, requested := range []int32{0, 2, 5} {
-		err := scaleController(t, requested, guardedHPA(t, map[string]string{annotationScaleDisabled: "true"}))
+		err := scaleController(t, requested, guardedHPA(t, map[string]string{AnnotationScaleDisabled: "true"}))
 		requireScalingError(t, err, "HorizontalPodAutoscaler 'autoscaler' does not allow the replicas of Deployment 'controller' to change")
 	}
 }
 
 func TestPatchesRefuseScalingBelowHorizontalPodAutoscalerMinimum(t *testing.T) {
 	for _, requested := range []int32{0, 1} {
-		err := scaleController(t, requested, guardedHPA(t, map[string]string{annotationScaleDownDisabled: "true"}))
+		err := scaleController(t, requested, guardedHPA(t, map[string]string{AnnotationScaleDownDisabled: "true"}))
 		requireScalingError(t, err, "HorizontalPodAutoscaler 'autoscaler' does not allow the replicas of Deployment 'controller' to go below 2")
 	}
 }
@@ -966,7 +966,7 @@ func TestPatchesRefuseScalingBelowHorizontalPodAutoscalerMinimum(t *testing.T) {
 // Scaling down disabled still lets the replicas stay at the minimum or rise past the maximum.
 func TestPatchesPinHorizontalPodAutoscalerWhenScaleDownDisabled(t *testing.T) {
 	for _, requested := range []int32{2, 15} {
-		autoscaler := guardedHPA(t, map[string]string{annotationScaleDownDisabled: "true"})
+		autoscaler := guardedHPA(t, map[string]string{AnnotationScaleDownDisabled: "true"})
 
 		require.NoError(t, scaleController(t, requested, autoscaler))
 		requirePinned(t, autoscaler, int64(requested))
@@ -975,7 +975,7 @@ func TestPatchesPinHorizontalPodAutoscalerWhenScaleDownDisabled(t *testing.T) {
 
 // Asking for the replicas both bounds already hold changes nothing, so neither guard objects.
 func TestPatchesKeepHorizontalPodAutoscalerBoundsUnderGuards(t *testing.T) {
-	for _, annotation := range []string{annotationScaleDisabled, annotationScaleDownDisabled} {
+	for _, annotation := range []string{AnnotationScaleDisabled, AnnotationScaleDownDisabled} {
 		autoscaler := guardedHPA(t, map[string]string{annotation: "true"})
 		require.NoError(t, unstructured.SetNestedField(autoscaler.Object, int64(3), "spec", "minReplicas"))
 		require.NoError(t, unstructured.SetNestedField(autoscaler.Object, int64(3), "spec", "maxReplicas"))
@@ -987,7 +987,7 @@ func TestPatchesKeepHorizontalPodAutoscalerBoundsUnderGuards(t *testing.T) {
 
 // An autoscaler that leaves minReplicas unset keeps one replica, as Kubernetes defaults it.
 func TestPatchesTreatUnsetMinReplicasAsOne(t *testing.T) {
-	autoscaler := guardedHPA(t, map[string]string{annotationScaleDownDisabled: "true"})
+	autoscaler := guardedHPA(t, map[string]string{AnnotationScaleDownDisabled: "true"})
 	unstructured.RemoveNestedField(autoscaler.Object, "spec", "minReplicas")
 
 	err := scaleController(t, 0, autoscaler)
@@ -1000,8 +1000,8 @@ func TestPatchesTreatUnsetMinReplicasAsOne(t *testing.T) {
 // Only the exact value "true" arms a guard.
 func TestPatchesIgnoreHorizontalPodAutoscalerGuardsNotSetToTrue(t *testing.T) {
 	autoscaler := guardedHPA(t, map[string]string{
-		annotationScaleDisabled:     "false",
-		annotationScaleDownDisabled: "True",
+		AnnotationScaleDisabled:     "false",
+		AnnotationScaleDownDisabled: "True",
 	})
 
 	require.NoError(t, scaleController(t, 1, autoscaler))
@@ -1011,7 +1011,7 @@ func TestPatchesIgnoreHorizontalPodAutoscalerGuardsNotSetToTrue(t *testing.T) {
 // A guard binds only the replicas of the workload its autoscaler targets.
 func TestPatchesIgnoreGuardsOfOtherHorizontalPodAutoscalers(t *testing.T) {
 	other := hpa(t, "autoscaling/v2", "Deployment", "webhook")
-	other.SetAnnotations(map[string]string{annotationScaleDisabled: "true", annotationScaleDownDisabled: "true"})
+	other.SetAnnotations(map[string]string{AnnotationScaleDisabled: "true", AnnotationScaleDownDisabled: "true"})
 	autoscaler := hpa(t, "autoscaling/v2", "Deployment", "controller")
 
 	require.NoError(t, scaleController(t, 1, other, autoscaler))
@@ -1084,24 +1084,24 @@ func TestPatchesKeepHorizontalPodAutoscalerBoundsTheRangeLeavesOut(t *testing.T)
 // A range changes the bounds unless it gives the ones the autoscaler holds already.
 func TestPatchesRefuseRangeWhenHorizontalPodAutoscalerScaleDisabled(t *testing.T) {
 	for _, bounds := range [][2]*int32{{int32Ptr(3), nil}, {nil, int32Ptr(5)}, {int32Ptr(2), int32Ptr(20)}} {
-		err := rangeController(t, bounds[0], bounds[1], guardedHPA(t, map[string]string{annotationScaleDisabled: "true"}))
+		err := rangeController(t, bounds[0], bounds[1], guardedHPA(t, map[string]string{AnnotationScaleDisabled: "true"}))
 		requireScalingError(t, err, "HorizontalPodAutoscaler 'autoscaler' does not allow the replicas of Deployment 'controller' to change")
 	}
 }
 
 func TestPatchesRefuseRangeBelowHorizontalPodAutoscalerMinimum(t *testing.T) {
-	err := rangeController(t, int32Ptr(1), int32Ptr(10), guardedHPA(t, map[string]string{annotationScaleDownDisabled: "true"}))
+	err := rangeController(t, int32Ptr(1), int32Ptr(10), guardedHPA(t, map[string]string{AnnotationScaleDownDisabled: "true"}))
 	requireScalingError(t, err, "HorizontalPodAutoscaler 'autoscaler' does not allow the replicas of Deployment 'controller' to go below 2")
 }
 
 // Scaling down disabled guards the minimum alone, as it does for pinned replicas:
 // a range that leaves it out keeps it.
 func TestPatchesBoundHorizontalPodAutoscalerWhenScaleDownDisabled(t *testing.T) {
-	autoscaler := guardedHPA(t, map[string]string{annotationScaleDownDisabled: "true"})
+	autoscaler := guardedHPA(t, map[string]string{AnnotationScaleDownDisabled: "true"})
 	require.NoError(t, rangeController(t, int32Ptr(3), int32Ptr(5), autoscaler))
 	requireBounds(t, autoscaler, 3, 5)
 
-	autoscaler = guardedHPA(t, map[string]string{annotationScaleDownDisabled: "true"})
+	autoscaler = guardedHPA(t, map[string]string{AnnotationScaleDownDisabled: "true"})
 	require.NoError(t, rangeController(t, nil, int32Ptr(20), autoscaler))
 	requireBounds(t, autoscaler, 2, 20)
 }
@@ -1109,7 +1109,7 @@ func TestPatchesBoundHorizontalPodAutoscalerWhenScaleDownDisabled(t *testing.T) 
 // Asking for the bounds the autoscaler holds, or for one of them alone, changes
 // nothing, so neither guard objects.
 func TestPatchesKeepHorizontalPodAutoscalerRangeUnderGuards(t *testing.T) {
-	for _, annotation := range []string{annotationScaleDisabled, annotationScaleDownDisabled} {
+	for _, annotation := range []string{AnnotationScaleDisabled, AnnotationScaleDownDisabled} {
 		for _, bounds := range [][2]*int32{{int32Ptr(2), int32Ptr(10)}, {int32Ptr(2), nil}, {nil, int32Ptr(10)}} {
 			autoscaler := guardedHPA(t, map[string]string{annotation: "true"})
 

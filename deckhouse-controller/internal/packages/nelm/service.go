@@ -126,7 +126,7 @@ type Service struct {
 	client         *nelm.Client // nelm client for Helm operations
 	monitorManager *drift.Manager
 
-	// kube reads current managed service sizes and expands StatefulSet claims.
+	// kube reads current replica counts and managed service sizes and expands StatefulSet claims.
 	kube *klient.Client
 
 	timeout time.Duration // bounds one release apply
@@ -457,6 +457,11 @@ func (s *Service) Upgrade(ctx context.Context, namespace string, pkg Package, ap
 		s.logger.Debug("no need to upgrade", slog.String("name", pkg.GetName()))
 
 		return nil
+	}
+
+	if err := s.checkScaling(ctx, namespace, pkg, renderedManifests); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return err
 	}
 
 	// The observed progress still holds the previous apply's report; it is not this one's.

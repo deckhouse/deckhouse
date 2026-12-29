@@ -136,7 +136,7 @@ func TestFallbackPatchesCoverWhatAutoscalersLeave(t *testing.T) {
 // The replicas a fallback sets are guarded by the workload's annotations, like replicas
 // asked for directly.
 func TestFallbackPatchesGuardReplicas(t *testing.T) {
-	deployment := scalableDeployment(t, "replicas: 5", map[string]string{annotationScaleDownDisabled: "true"})
+	deployment := scalableDeployment(t, "replicas: 5", map[string]string{AnnotationScaleDownDisabled: "true"})
 
 	_, err := renderWithFallbacks(t, []*unstructured.Unstructured{deployment}, []Request{{
 		Kind:        "Deployment",
