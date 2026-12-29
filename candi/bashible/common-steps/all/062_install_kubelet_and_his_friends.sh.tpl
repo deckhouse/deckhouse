@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-{{- $kubernetesVersion := printf "%s%s" (.kubernetesVersion | toString) (index .k8s .kubernetesVersion "patch" | toString) | replace "." "" }}
+{{- $kubernetesMinorVersion := .kubernetesVersion | toString | replace "." "" }}
 
 bb-package-wait d8 kubernetes-cni
 
@@ -20,7 +20,7 @@ bb-package-wait d8 kubernetes-cni
 # restarts kubelet when this flag is set, so reading the result rather than assuming an
 # install happened is what keeps an unchanged kubelet from being restarted on every pass.
 kubelet_result="$(mktemp)"
-rpp-get install --result "${kubelet_result}" "kubelet:{{ index .images.registrypackages (printf "kubelet%s" $kubernetesVersion) | toString }}"
+rpp-get install --result "${kubelet_result}" "kubelet:{{ index .images.registrypackages (printf "kubelet%s" $kubernetesMinorVersion) | toString }}"
 if grep -q '^installed kubelet$' "${kubelet_result}"; then
   bb-flag-set kubelet-need-restart
 fi

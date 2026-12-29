@@ -12,8 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # bashible: parallel-group=pkg-batch
-{{- $kubernetesVersion := printf "%s%s" (.kubernetesVersion | toString) (index .k8s .kubernetesVersion "patch" | toString) | replace "." "" }}
-{{- $kubernetesMajorVersion := .kubernetesVersion | toString | replace "." "" }}
+{{- $kubernetesMinorVersion := .kubernetesVersion | toString | replace "." "" }}
 
 __step_start=$(date +%s.%N)
 __sec() {
@@ -38,8 +37,8 @@ __rpp_wait() {
     'BEGIN{printf "[bashible-timing] step=035_install_kubelet.sh section=wait_%s dur=%.3fs\n", n, e-s}'
 }
 
-__rpp_wait "kubelet"        "{{ index .images.registrypackages (printf "kubelet%s" $kubernetesVersion) }}" &
-__rpp_wait "crictl"         "{{ index .images.registrypackages (printf "crictl%s" $kubernetesMajorVersion) }}" &
+__rpp_wait "kubelet"        "{{ index .images.registrypackages (printf "kubelet%s" $kubernetesMinorVersion) }}" &
+__rpp_wait "crictl"         "{{ index .images.registrypackages (printf "crictl%s" $kubernetesMinorVersion) }}" &
 wait
 __sec wait_prefetch_total
 
@@ -47,6 +46,6 @@ bb-package-wait kubernetes-cni
 __sec wait_agent
 
 rpp-get install \
-  "kubelet:{{ index .images.registrypackages (printf "kubelet%s" $kubernetesVersion) }}" \
-  "crictl:{{ index .images.registrypackages (printf "crictl%s" $kubernetesMajorVersion) }}"
+  "kubelet:{{ index .images.registrypackages (printf "kubelet%s" $kubernetesMinorVersion) }}" \
+  "crictl:{{ index .images.registrypackages (printf "crictl%s" $kubernetesMinorVersion) }}"
 __sec pkg_install

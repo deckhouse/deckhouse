@@ -72,8 +72,8 @@ func platformPackages(t *testing.T) map[string]string {
 func stepContext(t *testing.T) map[string]any {
 	t.Helper()
 	packages := map[string]any{
-		"containerd1736":     "sha256:containerd",
-		"kubelet1356":        "sha256:kubelet",
+		"containerd1":        "sha256:containerd",
+		"kubelet135":         "sha256:kubelet",
 		"crictl135":          "sha256:crictl",
 		"registryProxy":      "sha256:registry-proxy",
 		"kubernetesApiProxy": "sha256:kubernetes-api-proxy",
@@ -86,7 +86,6 @@ func stepContext(t *testing.T) map[string]any {
 	packages["nodelet"] = nodeletDigest
 	context := bashibleContext("Normal", packages)
 	context["kubernetesVersion"] = "1.35"
-	context["k8s"] = map[string]any{"1.35": map[string]any{"patch": 6}}
 	context["cri"] = "ContainerdV1"
 	context["registry"] = map[string]any{"hosts": map[string]any{}}
 	return context
@@ -269,9 +268,9 @@ func TestContainerdPrefetchAndInstallUseTheSameDigest(t *testing.T) {
 			on  bool
 			key string
 		}{
-			{"Containerd", false, "containerd1736"},
-			{"ContainerdV2", false, "containerd2210"},
-			{"ContainerdV2", true, "containerdIntegrity2210"},
+			{"Containerd", false, "containerd1"},
+			{"ContainerdV2", false, "containerd2"},
+			{"ContainerdV2", true, "containerdIntegrity2"},
 		} {
 			t.Run(run+"/"+tc.key, func(t *testing.T) {
 				ctx := stepContext(t)

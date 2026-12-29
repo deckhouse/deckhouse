@@ -100,15 +100,25 @@ func TestNodeConfigNamesTheSystemTypeOfTheMaster(t *testing.T) {
 
 func TestSysextDigestsMissing(t *testing.T) {
 	metaConfig := testMetaConfig(t)
-	delete(metaConfig.Images["registrypackages"], "kubeletSysext1349")
+	delete(metaConfig.Images["registrypackages"], "kubeletSysext134")
 
 	err := ValidateSysext(t.Context(), metaConfig)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `no "kubelet" system extension digest for Kubernetes 1.34`)
 }
 
-func TestSysextDigestsPicksNewestPatch(t *testing.T) {
+func TestSysextDigestsPrefersMinorOnlyName(t *testing.T) {
 	metaConfig := testMetaConfig(t)
+	metaConfig.Images["registrypackages"]["kubeletSysext13410"] = "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+
+	extensions, err := sysextExtensions(metaConfig.Images.ConvertToMap(), "1.34")
+	require.NoError(t, err)
+	require.Contains(t, extensions, extension{Name: kubeletExtension, Digest: immutabletest.KubeletDigest})
+}
+
+func TestSysextDigestsPicksNewestPatchFromOlderReleases(t *testing.T) {
+	metaConfig := testMetaConfig(t)
+	delete(metaConfig.Images["registrypackages"], "kubeletSysext134")
 	metaConfig.Images["registrypackages"]["kubeletSysext13410"] = immutabletest.KubeletDigest
 	metaConfig.Images["registrypackages"]["kubeletSysext1349"] = "sha256:9999999999999999999999999999999999999999999999999999999999999999"
 

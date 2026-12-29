@@ -129,9 +129,9 @@ func PlatformTemplatesConfigMap() *corev1.ConfigMap {
 // ImagesDigestsJSON is the release's images_digests.json: containerd at the given
 // digest, every other image at its Test digest.
 func ImagesDigestsJSON(containerdDigest string) string {
-	kubeletKey := "kubeletSysext" + strings.ReplaceAll(TestKubernetesFullVersion, ".", "")
+	kubeletKey := "kubeletSysext" + strings.ReplaceAll(TestKubernetesVersion, ".", "")
 	packages := map[string]string{
-		"containerdSysext224":    containerdDigest,
+		"containerdSysext2":      containerdDigest,
 		"kubernetesCniSysext162": TestCNIDigest,
 		kubeletKey:               TestKubeletDigest,
 		"nodeletSysext":          TestNodeletDigest,

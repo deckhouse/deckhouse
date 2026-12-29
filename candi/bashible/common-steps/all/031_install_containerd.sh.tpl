@@ -201,11 +201,11 @@ if bb-is-distro-like? "rhel"; then
   fi
 fi
 
-{{- $containerd := "containerd1736"}}
+{{- $containerd := "containerd1"}}
 {{- if $containerdV2 }}
-  {{- $containerd = "containerd2210" }}
+  {{- $containerd = "containerd2" }}
   {{- if $integrityRequested }}
-    {{- $containerd = "containerdIntegrity2210" }}
+    {{- $containerd = "containerdIntegrity2" }}
   {{- end }}
 rpp-get install "erofs:{{ .images.registrypackages.erofs }}" "cryptsetup:{{ .images.registrypackages.cryptsetup }}"
 {{- end }}

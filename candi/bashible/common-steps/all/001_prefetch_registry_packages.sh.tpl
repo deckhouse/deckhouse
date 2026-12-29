@@ -19,13 +19,13 @@
 #
 # Package list MUST stay identical to 007_fetch_registry_packages.sh.tpl.
 
-{{- $kubernetesVersion := printf "%s%s" (.kubernetesVersion | toString) (index .k8s .kubernetesVersion "patch" | toString) | replace "." "" }}
+{{- $kubernetesMinorVersion := .kubernetesVersion | toString | replace "." "" }}
 
-{{- $containerd := "containerd1736"}}
+{{- $containerd := "containerd1"}}
 {{- if eq .cri "ContainerdV2" }}
-  {{- $containerd = "containerd2210" }}
+  {{- $containerd = "containerd2" }}
   {{- if (.nodeGroup).containerdIntegrityEnabled }}
-    {{- $containerd = "containerdIntegrity2210" }}
+    {{- $containerd = "containerdIntegrity2" }}
   {{- end }}
 {{- end }}
 
@@ -89,8 +89,8 @@ if ! systemd-run \
     --collect \
     /bin/bash -c ". \"$env_file\" && exec /opt/deckhouse/bin/rpp-get fetch \
       \"containerd:{{ index .images.registrypackages $containerd }}\" \
-      \"kubelet:{{ index .images.registrypackages (printf "kubelet%s" $kubernetesVersion) | toString }}\" \
-      \"crictl:{{ index .images.registrypackages (printf "crictl%s" (.kubernetesVersion | replace "." "")) | toString }}\" \
+      \"kubelet:{{ index .images.registrypackages (printf "kubelet%s" $kubernetesMinorVersion) | toString }}\" \
+      \"crictl:{{ index .images.registrypackages (printf "crictl%s" $kubernetesMinorVersion) | toString }}\" \
       \"registry-proxy:{{ .images.registrypackages.registryProxy }}\" \
       \"kubernetes-api-proxy:{{ .images.registrypackages.kubernetesApiProxy }}\" \
       \"toml-merge:{{ .images.registrypackages.tomlMerge01 }}\" \

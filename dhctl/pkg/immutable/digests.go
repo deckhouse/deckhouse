@@ -39,7 +39,7 @@ func ValidateSysext(_ context.Context, metaConfig *config.MetaConfig) error {
 
 // sysextExtensions looks the extensions up in images_digests.json. The image
 // names there are produced by the sprig camelcase function, which strips the
-// separators: kubelet-sysext-1-34-9 becomes registrypackages.kubeletSysext1349.
+// separators: kubelet-sysext-1-34 becomes registrypackages.kubeletSysext134.
 func sysextExtensions(images map[string]any, kubernetesVersion string) ([]extension, error) {
 	packages, err := digestGroup(images, registryPackagesDigestsKey)
 	if err != nil {
@@ -61,7 +61,7 @@ func sysextExtensions(images map[string]any, kubernetesVersion string) ([]extens
 	// the agent's own unit for good.
 	extensions := []extension{
 		{Name: containerdExtension, Digest: containerd},
-		{Name: kubeletExtension, Digest: newestPatchDigest(packages, "kubeletSysext"+minor)},
+		{Name: kubeletExtension, Digest: kubeletDigest(packages, minor)},
 		{Name: cniExtension, Digest: cni},
 		{Name: nodeletExtension, Digest: packages[nodeletSysextImage]},
 		{Name: guestAgentExtension, Digest: packages[guestAgentSysextImage]},
@@ -118,10 +118,19 @@ func soleDigest(packages map[string]string, prefix string) (string, error) {
 	}
 }
 
-// newestPatchDigest returns the newest image with the given prefix, which pins
-// everything but the patch, so the suffix is one number and compares as one.
-// Mirrors modules/040-node-manager/images/node-controller/src/internal/controller/nodeconfig/sources.go:507.
-func newestPatchDigest(packages map[string]string, prefix string) string {
+// kubeletDigest returns the kubelet extension serving a Kubernetes minor.
+// Current releases name it by minor alone. Patch-suffixed names from older
+// releases remain a fallback while an upgrade is in flight; the newest patch
+// wins, compared numerically rather than lexicographically.
+// Mirrors modules/040-node-manager/images/node-controller/src/internal/controller/nodeconfig/sources.go.
+func kubeletDigest(packages map[string]string, minor string) string {
+	if minor == "" {
+		return ""
+	}
+	prefix := "kubeletSysext" + minor
+	if digest := packages[prefix]; digest != "" {
+		return digest
+	}
 	best, bestPatch := "", -1
 	for name, patch := range versionedImages(packages, prefix) {
 		if patch > bestPatch {

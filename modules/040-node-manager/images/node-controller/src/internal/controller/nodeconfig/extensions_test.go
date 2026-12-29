@@ -619,9 +619,9 @@ func TestNamesAndDigestsAreUniquePerKind(t *testing.T) {
 // platform's (mergeExtensions). The CRD and its Russian description list the same names.
 func TestEveryPlatformSystemExtensionNameIsReserved(t *testing.T) {
 	platform, err := sysextDigests(map[string]map[string]string{registryPackagesDigestsKey: {
-		"containerdSysext224":    "sha256:c",
+		"containerdSysext2":      "sha256:c",
 		"kubernetesCniSysext162": "sha256:n",
-		"kubeletSysext1356":      "sha256:k",
+		"kubeletSysext135":       "sha256:k",
 		"nodeletSysext":          "sha256:a",
 		"qemuGuestAgentSysext":   "sha256:q",
 	}}, "1.35")

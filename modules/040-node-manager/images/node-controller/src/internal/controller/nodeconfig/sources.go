@@ -883,7 +883,7 @@ func sysextDigests(all map[string]map[string]string, kubernetesVersion string) (
 	}
 
 	// The image names carry the version with the separators stripped:
-	// containerdSysext224, kubernetesCniSysext162, kubeletSysext1356. Neither of
+	// containerdSysext2, kubernetesCniSysext162, kubeletSysext135. Neither of
 	// these two follows the Kubernetes version, so neither is looked up by it.
 	imagePrefixes := map[string]string{
 		containerdExtension: "containerdSysext",
@@ -959,18 +959,22 @@ func soleDigest(packages map[string]string, prefix string) (string, error) {
 	}
 }
 
-// pickKubeletDigest returns the newest patch of the kubelet extension serving a
-// Kubernetes minor version: for 1.35 the prefix pins kubeletSysext135, so the
-// remaining suffix is the patch alone and compares numerically — a string
-// compare would put patch 6 over patch 10.
-// Mirrors dhctl/pkg/immutable/digests.go:127.
+// pickKubeletDigest returns the kubelet extension serving a Kubernetes minor.
+// Current releases name it by minor alone. Patch-suffixed names from older
+// releases remain a fallback while an upgrade is in flight; the newest patch
+// wins, compared numerically rather than lexicographically.
+// Mirrors dhctl/pkg/immutable/digests.go.
 func pickKubeletDigest(packages map[string]string, kubernetesVersion string) string {
 	minor := strings.ReplaceAll(kubernetesVersion, ".", "")
 	if minor == "" {
 		return ""
 	}
+	prefix := "kubeletSysext" + minor
+	if digest := packages[prefix]; digest != "" {
+		return digest
+	}
 	best, bestPatch := "", -1
-	for name, patch := range versionedImages(packages, "kubeletSysext"+minor) {
+	for name, patch := range versionedImages(packages, prefix) {
 		if patch > bestPatch {
 			best, bestPatch = packages[name], patch
 		}

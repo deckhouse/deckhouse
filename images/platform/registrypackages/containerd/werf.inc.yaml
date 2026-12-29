@@ -87,7 +87,7 @@ shell:
   {{- $major_version := index $version_parts 0 }}
   {{- $is_v2 := eq $major_version "2" }}
 ---
-image: {{ $.ModuleName }}/{{ $.ImageName }}-{{ $image_version }}
+image: {{ $.ModuleName }}/{{ $.ImageName }}-{{ $build.prefix }}{{ $major_version }}
 from: scratch
 vex: images/platform/{{ $.ModuleName }}/{{ $.ImageName }}/known_vulnerabilities.vex
 import:
@@ -260,12 +260,13 @@ shell:
 # containerd sysext (built for containerd v2 only)
 
 {{- $image_version := $containerd_v2_version | replace "." "-" }}
+{{- $major_version := index (splitList "." $containerd_v2_version) 0 }}
 ---
 image: {{ $.ModuleName }}/{{ $.ImageName }}-sysext-artifact-{{ $image_version }}
 from: {{ index $.Images "builder/distroless" }}
 final: false
 import:
-- from: {{ $.ModuleName }}/{{ $.ImageName }}-{{ $image_version }}
+- from: {{ $.ModuleName }}/{{ $.ImageName }}-{{ $major_version }}
   add: /
   to: /sysext/opt/deckhouse/bin
   includePaths:
@@ -323,7 +324,7 @@ shell:
   - veritysetup verify /out/containerd.raw /out/containerd.verity "$(cat /out/containerd.roothash)"
 {{- include "engine sysext sign" "containerd" }}
 ---
-image: {{ $.ModuleName }}/{{ $.ImageName }}-sysext-{{ $image_version }}
+image: {{ $.ModuleName }}/{{ $.ImageName }}-sysext-{{ $major_version }}
 from: scratch
 vex: images/platform/{{ $.ModuleName }}/{{ $.ImageName }}/known_vulnerabilities.vex
 import:
