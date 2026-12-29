@@ -107,6 +107,7 @@ spec:
           - --ondemand-follow-interval=1m
           {{- end }}
         env:
+          {{- include "helm_lib_envs_for_proxy" . | nindent 10 }}
           - name: HUGO_ENVIRONMENT
             value: production
           - name: GOMEMLIMIT
