@@ -47,6 +47,37 @@ var _ = Describe("Module :: documentation :: helm template :: on-demand module v
 	Context("Default edition", func() {
 		BeforeEach(func() { render("EE") })
 
+		It("Sets proxy variables for docs-builder only when a cluster proxy is configured", func() {
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+			const builderEnv = `spec.template.spec.containers.#(name=="builder").env`
+			env := f.KubernetesResource("Deployment", "d8-system", "documentation").Field(builderEnv)
+			Expect(env.Exists()).To(BeTrue())
+			for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"} {
+				Expect(env.Get(`#(name=="`+name+`")`).Exists()).To(BeFalse(), name)
+			}
+
+			f.ValuesSetFromYaml("global.clusterConfiguration", `
+apiVersion: deckhouse.io/v1
+kind: ClusterConfiguration
+clusterType: Static
+clusterDomain: cluster.local
+podSubnetCIDR: 10.111.0.0/16
+serviceSubnetCIDR: 10.222.0.0/16
+proxy:
+  httpProxy: http://proxy.example.com:3128
+  httpsProxy: http://proxy.example.com:3129
+  noProxy: ["mirror.example.com"]
+`)
+			f.HelmRender()
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			env = f.KubernetesResource("Deployment", "d8-system", "documentation").Field(builderEnv)
+			Expect(env.Get(`#(name=="HTTP_PROXY").value`).String()).To(Equal("http://proxy.example.com:3128"))
+			Expect(env.Get(`#(name=="HTTPS_PROXY").value`).String()).To(Equal("http://proxy.example.com:3129"))
+			noProxy := strings.Split(env.Get(`#(name=="NO_PROXY").value`).String(), ",")
+			Expect(noProxy).To(ContainElements("registry.d8-system.svc", "cluster.local", "10.111.0.0/16", "10.222.0.0/16", "mirror.example.com"))
+		})
+
 		It("Gives docs-builder a cache volume that nginx reads", func() {
 			Expect(f.RenderError).ShouldNot(HaveOccurred())
 
