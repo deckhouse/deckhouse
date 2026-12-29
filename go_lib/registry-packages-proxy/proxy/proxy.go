@@ -103,7 +103,7 @@ const (
 	//   /v1/images/<image>/images/<version>   -> download OCI image tar.gz
 	//   /v1/images/<image>/manifests/<ref>    -> raw image manifest
 	//
-	// where <image> must match the allowlist (deckhouse-cli or deckhouse-cli/plugins/<plugin>).
+	// where <image> must match the allowlist. The plugin catalog supports tag listing only.
 	// kube-rbac-proxy (the standard sidecar listening on :4219) gates /v1/images/* with its
 	// own SubjectAccessReview-based authorization, so this handler intentionally does no
 	// authentication of its own.
@@ -373,8 +373,8 @@ func (p *Proxy) servePackage(w http.ResponseWriter, r *http.Request) {
 //	                                              as application/x-gzip
 //	GET /v1/images/<image>/manifests/<ref>    -> raw image manifest bytes
 //
-// <image> must match the deckhouse-cli allowlist (deckhouse-cli or
-// deckhouse-cli/plugins/<plugin>); other paths return 404.
+// Allowed images are deckhouse-cli and deckhouse-cli/plugins/<plugin>.
+// Only GET /v1/images/deckhouse-cli/plugins/tags exposes the plugin catalog.
 //
 // kube-rbac-proxy (the standard sidecar listening on :4219) is responsible for authn/authz
 // before requests reach this handler, so it intentionally performs no authentication itself.
@@ -996,7 +996,9 @@ func (h *cliHandler) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !isAllowedCLIImagePath(imagePath) {
+	// The catalog publishes plugin names as tags. Only expose the tag list.
+	isCatalog := imagePath == "deckhouse-cli/plugins" && action == cliActionListTags
+	if !isCatalog && !isAllowedCLIImagePath(imagePath) {
 		h.proxy.logger.Warnf("CLI request for disallowed image path %q from %s", imagePath, getRequestIP(r))
 		writeHTTPNotFound(w, r, h.proxy.writeIdleTimeout)
 
@@ -1366,10 +1368,7 @@ func cutCLIActionSegment(rest, segment string) (string, string, bool) {
 //   - deckhouse-cli
 //   - deckhouse-cli/plugins/<single non-empty segment>
 //
-// The bare "deckhouse-cli/plugins" / "deckhouse-cli/plugins/" forms are NOT
-// allowed: they map to an OCI repo with an empty trailing path segment which
-// name.NewRepository would reject downstream anyway. Refusing them here keeps
-// the error 404 (allowlist) instead of leaking a registry error.
+// The catalog is handled separately for tag listing only.
 func isAllowedCLIImagePath(imagePath string) bool {
 	if imagePath == "deckhouse-cli" {
 		return true

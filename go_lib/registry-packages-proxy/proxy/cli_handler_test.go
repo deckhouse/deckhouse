@@ -434,6 +434,8 @@ func TestCLIHandler_DisallowedImagePath(t *testing.T) {
 	for _, urlPath := range []string{
 		"/v1/images/other-image/tags",
 		"/v1/images/deckhouse-cli/extras/tags",
+		"/v1/images/deckhouse-cli/plugins/images/foo",
+		"/v1/images/deckhouse-cli/plugins/manifests/foo",
 		"/v1/images/deckhouse-cli/plugins/a/b/tags",
 	} {
 		resp, err := http.Get(srv.URL + urlPath)
@@ -654,6 +656,7 @@ func TestCLIHandler_ResolvesArtifactsAtRegistryRoot(t *testing.T) {
 		availableRepos: map[string]bool{"registry.deckhouse.io/deckhouse": true},
 		tags: map[string][]string{
 			"deckhouse-cli":             {"v1.0.0"},
+			"deckhouse-cli/plugins":     {"foo"},
 			"deckhouse-cli/plugins/foo": {"v0.1.0"},
 		},
 		tagToManifestDigest: map[string]string{
@@ -679,6 +682,7 @@ func TestCLIHandler_ResolvesArtifactsAtRegistryRoot(t *testing.T) {
 
 	for _, urlPath := range []string{
 		"/v1/images/deckhouse-cli/tags",
+		"/v1/images/deckhouse-cli/plugins/tags",
 		"/v1/images/deckhouse-cli/plugins/foo/tags",
 		"/v1/images/deckhouse-cli/plugins/foo/manifests/v0.1.0",
 		"/v1/images/deckhouse-cli/plugins/foo/images/v0.1.0",
@@ -693,8 +697,8 @@ func TestCLIHandler_ResolvesArtifactsAtRegistryRoot(t *testing.T) {
 	repos := fake.seenRepos()
 	// The first request probes the cluster repo and falls through to the
 	// root; the remaining ones (tags, manifest, resolve + pull) hit the
-	// remembered root directly: six registry calls in total.
-	require.Len(t, repos, 6)
+	// remembered root directly: seven registry calls in total.
+	require.Len(t, repos, 7)
 	assert.Equal(t, "registry.deckhouse.io/deckhouse/ee", repos[0], "the cluster repository probes first")
 	for _, repo := range repos[1:] {
 		assert.Equal(t, "registry.deckhouse.io/deckhouse", repo, "CLI artifacts are served from the registry root")
