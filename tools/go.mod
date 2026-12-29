@@ -62,7 +62,7 @@ require (
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/fatih/structtag v1.2.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
-	github.com/flant/addon-operator v1.27.1 // indirect
+	github.com/flant/addon-operator v1.27.2 // indirect
 	github.com/flant/kube-client v1.11.0 // indirect
 	github.com/flant/shell-operator v1.21.10 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
