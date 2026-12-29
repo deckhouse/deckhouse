@@ -81,13 +81,13 @@ spec:
           - weight: 100
             preference:
               matchExpressions:
-              - key: node-role.deckhouse.io/system
+              - key: node-role.deckhouse.io/{{ .Chart.Name }}
                 operator: In
                 values: [""]
           - weight: 90
             preference:
               matchExpressions:
-              - key: node-role.deckhouse.io/{{ .Chart.Name }}
+              - key: node-role.deckhouse.io/system
                 operator: In
                 values: [""]
         {{- if (include "helm_lib_ha_enabled" .) }}

@@ -84,6 +84,21 @@ admissionPolicyEngine:
 			Expect(rendered).To(ContainSubstring("key: node-role.kubernetes.io/control-plane"))
 			Expect(rendered).To(ContainSubstring("key: node-role.kubernetes.io/master"))
 		})
+
+		It("must prefer module-specific nodes over system nodes", func() {
+			Expect(f.RenderError).ShouldNot(HaveOccurred())
+
+			dp := f.KubernetesResource("Deployment", nsName, "gatekeeper-controller-manager")
+			preferredPath := "spec.template.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution"
+
+			Expect(dp.Field(preferredPath).Array()).To(HaveLen(2))
+			Expect(dp.Field(preferredPath + ".0.weight").Int()).To(BeEquivalentTo(100))
+			Expect(dp.Field(preferredPath + ".0.preference.matchExpressions.0.key").String()).
+				To(Equal("node-role.deckhouse.io/admission-policy-engine"))
+			Expect(dp.Field(preferredPath + ".1.weight").Int()).To(BeEquivalentTo(90))
+			Expect(dp.Field(preferredPath + ".1.preference.matchExpressions.0.key").String()).
+				To(Equal("node-role.deckhouse.io/system"))
+		})
 	})
 
 	Context("When system nodes are absent", func() {

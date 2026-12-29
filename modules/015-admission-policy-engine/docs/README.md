@@ -19,6 +19,21 @@ These policies complement each other. If multiple policies are applied to a sing
 
 In addition to policies that prohibit using parameters different from the set requirements, the module supports the [SecurityPolicyException](#security-policy-exceptions) resource, which allows creating fine-grained exceptions from security policy checks. With this resource, you can allow using specific parameters for individual pods or containers without changing security policies applied to the entire namespace.
 
+## Module component placement
+
+The module does not provide a `nodeSelector` parameter in `ModuleConfig`. To place the components on a dedicated node group, add the following label to the `NodeGroup` node template:
+
+```yaml
+spec:
+  nodeTemplate:
+    labels:
+      node-role.deckhouse.io/admission-policy-engine: ""
+```
+
+`gatekeeper-audit` is placed on nodes with this label. For `gatekeeper-controller-manager`, these nodes have the highest scheduling priority, while system and control-plane nodes remain fallback candidates.
+
+Changing node labels does not evict an already running Pod. To verify the new placement, wait for the Deployment rollout or recreate the Pod. Do not place `controller-manager` only on nodes whose failure could stop admission checks: the webhook uses `failurePolicy: Fail`.
+
 ## How validation failure messages are displayed
 
 Depending on how pods are created, there are differences in how the API generates messages regarding validation failures (violations of established policies):
