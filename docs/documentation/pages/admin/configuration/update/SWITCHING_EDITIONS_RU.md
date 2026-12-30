@@ -161,10 +161,11 @@ Summary:
       Получить актуальные дайджесты образов сайдкаров:
 
       ```bash
-      DECKHOUSE_VERSION=$(d8 k -n d8-system get deploy deckhouse -ojson | jq -r '.spec.template.spec.containers[] | select(.name == "deckhouse") | .image' | awk -F':' '{print $1}')
-      DKP_TAG=$(d8 k -n d8-system get deploy deckhouse -ojson | jq -r '.spec.template.spec.containers[] | select(.name == "deckhouse") | .image' | awk -F':' '{print $2}')
+      DECKHOUSE_IMAGE=$(d8 k -n d8-system get deploy deckhouse -ojson | jq -r '.spec.template.spec.containers[] | select(.name == "deckhouse") | .image')
+      DECKHOUSE_VERSION="${DECKHOUSE_IMAGE%:*}"
+      DKP_TAG="${DECKHOUSE_IMAGE##*:}"
 
-      d8 k run dkp-image --image=$DECKHOUSE_VERSION/install:$DKP_TAG --command sleep -- infinity
+      d8 k run dkp-image --image="$DECKHOUSE_VERSION/install:$DKP_TAG" --command sleep -- infinity
       d8 k wait --for=condition=ready pod/dkp-image --timeout=300s
 
       DECKHOUSE_KUBE_RBAC_PROXY=$(d8 k exec dkp-image -- cat /deckhouse/candi/images_digests.json | jq -r ".common.kubeRbacProxy")
@@ -176,9 +177,9 @@ Summary:
       Применение образов:
 
       ```bash
-      d8 k -n d8-system set image deployment/deckhouse \
-      kube-rbac-proxy=$DECKHOUSE_VERSION@$DECKHOUSE_KUBE_RBAC_PROXY \
-      init-downloaded-modules=$DECKHOUSE_VERSION@$DECKHOUSE_INIT
+      d8 k --as=system:sudouser -n d8-system set image deployment/deckhouse \
+      kube-rbac-proxy="$DECKHOUSE_VERSION@$DECKHOUSE_KUBE_RBAC_PROXY" \
+      init-downloaded-modules="$DECKHOUSE_VERSION@$DECKHOUSE_INIT"
       ```
 
    1. Убедитесь, в отсутствии ошибки скачивания образа:
@@ -312,6 +313,31 @@ EOF
 ```
 
 {% endraw %}
+{% endcapture %}
+
+{% capture change_registry_mc_registry_managed %}
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: registry
+spec:
+  version: 1
+  enabled: true
+  settings:
+    mode: Managed
+    primary:
+      upstream:
+        host: <REGISTRY_HOST>
+        path: /deckhouse/<КОД_РЕДАКЦИИ>
+        scheme: HTTPS
+<!REMOVE_FOR_CE>
+        auth:
+          license: <ЛИЦЕНЗИОННЫЙ_КЛЮЧ>
+<!/REMOVE_FOR_CE>
+```
+
 {% endcapture %}
 
 {% capture change_registry_mc_deckhouse_unmanaged %}
@@ -771,7 +797,7 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
    d8 k patch ng <ИМЯ_NODEGROUP> --type=json -p='[{"op":"remove","path":"/spec/disruptions/approvalMode"}]'
    ```
 
-1. Переключение на Deckhouse Platform CSE возможно только с Deckhouse Platform EE (Enterprise Edition). Переключение поддерживается только **между одинаковыми [минорными версиями](../../../glossary.html#minor-version)** Deckhouse Platform. Например, с Deckhouse Platform EE 1.67.x на Deckhouse Platform CSE 1.67.x.```
+1. Переключение на Deckhouse Platform CSE возможно только с Deckhouse Platform EE (Enterprise Edition). Переключение поддерживается только **между одинаковыми [минорными версиями](../../../glossary.html#minor-version)** Deckhouse Platform. Например, с Deckhouse Platform EE 1.67.x на Deckhouse Platform CSE 1.67.x.
 
    При необходимости, выполните обновление Deckhouse Platform EE до соответствующей минорной версии и последней [патч-версии](../../../glossary.html#patch-version).
 
@@ -818,25 +844,199 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
 ### Выбор способа переключения
 
-При выборе способа переключения [редакции](../../../glossary.html#edition) учитывайте то, каким образом в кластере организована работа с хранилищем образов контейнеров Deckhouse Platform.
+При выборе способа переключения [редакции](../../../glossary.html#edition) учитывайте, как в кластере настроена работа с хранилищем образов контейнеров Deckhouse Platform.
 
 Существует два способа работы с хранилищем образов контейнеров Deckhouse Platform:
 
-- С использованием модуля [`registry`](/modules/registry/) — конфигурация работы с хранилищем образов Deckhouse Platform задана в секции [`registry`](/modules/deckhouse/configuration.html#parameters-registry) параметров модуля `deckhouse` (ModuleConfig `deckhouse`). Это обеспечивает более плавный процесс перехода и автоматическую проверку наличия необходимых образов. Если в кластере используется этот способ работы с хранилищем образов контейнеров Deckhouse Platform, для переключения редакции воспользуйтесь разделом [«Переключение с помощью модуля registry»](#переключение-с-помощью-модуля-registry).
+- С использованием модуля [`registry`](/modules/registry/) — начиная с Deckhouse Platform 1.78, хранилище образов настраивается в ModuleConfig `registry` (параметры [`mode: Managed`](/modules/registry/configuration.html#parameters-mode) и [`primary.upstream`](/modules/registry/configuration.html#parameters-primary-upstream)). В версиях до 1.77 включительно использовалась реализация v1 с секцией [`registry`](/modules/deckhouse/configuration.html#parameters-registry) в ModuleConfig `deckhouse`. Чтобы переключить редакцию этим способом, перейдите к разделу [«Переключение с помощью модуля registry»](#переключение-с-помощью-модуля-registry).
 
-- Без использования модуля `registry` — конфигурация работы с хранилищем образов Deckhouse Platform задаётся при установке кластера [в `InitConfiguration`](../../../reference/api/cr.html#initconfiguration-deckhouse-imagesrepo), параметр [`registry.mode`](/modules/deckhouse/configuration.html#parameters-registry-mode) модуля `deckhouse` (ModuleConfig `deckhouse`) установлен в `Unmanaged`, параметр [`registry.unmanaged`](/modules/deckhouse/configuration.html#parameters-registry-unmanaged) модуля `deckhouse` не задан.
+- Без использования модуля `registry` — модуль `registry` не управляет путём загрузки образов: конфигурация хранилища задаётся при установке кластера в [`InitConfiguration`](../../../reference/api/cr.html#initconfiguration-deckhouse-imagesrepo) и хранится в секрете `d8-system/deckhouse-registry`. Начиная с Deckhouse Platform 1.78, этому состоянию соответствует режим по умолчанию `mode: Unmanaged` (в кластере отсутствуют ресурс RegistryConfig `registry` и ConfigMap `d8-system/registry-image-address`). В версиях до 1.77 включительно параметр `registry.mode` в ModuleConfig `deckhouse` установлен в `Unmanaged`, а секция `registry.unmanaged` не задана.
 
-  Этот способ — единственный доступный для managed Kubernetes-кластеров, где control plane управляется провайдером облачных услуг, а не Deckhouse Platform (например, Amazon EKS, Azure AKS, Google GKE и др.).
+  Этот способ — единственный доступный для managed Kubernetes-кластеров, где control plane управляется провайдером облачных услуг, а не Deckhouse Platform (например, Amazon EKS, Azure AKS, Google GKE и других).
 
-  Если в кластере используется этот способ работы с хранилищем образов контейнеров Deckhouse Platform, для переключения редакции воспользуйтесь разделом [«Переключение без использования модуля registry»](#переключение-без-использования-модуля-registry).
+  Если в кластере используется этот способ, перейдите к разделу [«Переключение без использования модуля registry»](#переключение-без-использования-модуля-registry).
 
 ### Переключение с помощью модуля registry
 
+В этом разделе приведена инструкция отдельно для Deckhouse Platform 1.78 и выше (текущая реализация, настройка через ModuleConfig `registry`) и для Deckhouse Platform 1.77 и ниже (реализация v1, настройка через ModuleConfig `deckhouse`).
+
+#### Deckhouse Platform 1.78 и выше (ModuleConfig registry)
+
+Начиная с Deckhouse Platform 1.78, путь загрузки образов настраивается в ModuleConfig `registry`. Реализация v1, использовавшая секцию `spec.settings.registry` в ModuleConfig `deckhouse`, из Deckhouse Platform 1.78 удалена.
+
+{% alert level="warning" %}
+- Перед выполнением дальнейших шагов завершите подготовительные действия из раздела [«Подготовка к переключению»](#подготовка-к-переключению).
+- Этот способ не подходит для managed Kubernetes (EKS, AKS, GKE).
+- Переключение на Deckhouse Platform CSE выполняется только с редакции Deckhouse Platform EE.
+- Если в ModuleConfig `deckhouse` осталась секция `spec.settings.registry`, удалите её — в Deckhouse Platform 1.78 и выше она не обрабатывается.
+- Если кластер работает в режиме `Unmanaged` и на узлах используется containerd v1 (`cri.type: Containerd`), перед включением `mode: Managed` проверьте каталог `/etc/containerd/conf.d/` и перенесите сторонние настройки хранилищ образов в `/etc/containerd/registry.d/`, как описано в разделе [«Как мигрировать из режима Unmanaged?»](/modules/registry/faq.html#как-мигрировать-из-режима-unmanaged). Включение `mode: Managed` на узлах с containerd v1 поочерёдно перезапускает containerd и kubelet.
+{% endalert %}
+
+Чтобы переключиться на другую редакцию, выполните следующие шаги:
+
+1. **Только для Deckhouse Platform CSE** — удалите поле `releaseChannel` в ModuleConfig `deckhouse`:
+
+   {{ disable_release_channel_cse | regex_replace: "^", "   " }}
+
+1. Отредактируйте или создайте ModuleConfig `registry`, указав `mode: Managed` и параметры хранилища целевой редакции в [`primary.upstream`](/modules/registry/configuration.html#parameters-primary-upstream).
+
+   Откройте ModuleConfig `registry` для редактирования:
+
+   ```shell
+   d8 k edit moduleconfig registry
+   ```
+
+   Если ModuleConfig `registry` ещё не создан, примените манифест с помощью `d8 k apply -f -`. Выберите пример для целевой редакции:
+
+   {% tabs switch-registry-v2-edition %}
+   {% tab "Deckhouse Platform CE" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<КОД_РЕДАКЦИИ>", "ce"
+         | regex_replace: "<REGISTRY_HOST>", "registry.deckhouse.ru"
+         | regex_replace: "(?m)<!REMOVE_FOR_CE>.+?<!/REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+
+   {% tab "Deckhouse Platform BE" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<КОД_РЕДАКЦИИ>", "be"
+         | regex_replace: "<REGISTRY_HOST>", "registry.deckhouse.ru"
+         | regex_replace: "<!/?REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+
+   {% tab "Deckhouse Platform SE" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<КОД_РЕДАКЦИИ>", "se"
+         | regex_replace: "<REGISTRY_HOST>", "registry.deckhouse.ru"
+         | regex_replace: "<!/?REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+
+   {% tab "Deckhouse Platform SE+" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<КОД_РЕДАКЦИИ>", "se-plus"
+         | regex_replace: "<REGISTRY_HOST>", "registry.deckhouse.ru"
+         | regex_replace: "<!/?REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+
+   {% tab "Deckhouse Platform EE" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<КОД_РЕДАКЦИИ>", "ee"
+         | regex_replace: "<REGISTRY_HOST>", "registry.deckhouse.ru"
+         | regex_replace: "<!/?REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+
+   {% tab "Deckhouse Platform CSE" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<КОД_РЕДАКЦИИ>", "cse"
+         | regex_replace: "<REGISTRY_HOST>", "registry-cse.deckhouse.ru"
+         | regex_replace: "<!/?REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+   {% endtabs %}
+
+   {% alert level="info" %}
+   В изолированном кластере (air-gap), где `primary.upstream` не задан, загрузите образы целевой редакции во внутрикластерный кеш командой `d8 mirror push` и обновите параметр [`storage.source`](/modules/registry/configuration.html#parameters-storage-source). Подробнее — в разделе [«Переход в air-gap»](/modules/registry/examples.html#переход-в-air-gap).
+   {% endalert %}
+
+1. Дождитесь, пока контроллер примет новое хранилище образов, агенты на всех узлах применят конфигурацию и в кластере появится внутрикластерный адрес хранилища.
+
+   Проверьте условие `UpstreamValid` у ресурса RegistryConfig `registry` (поле `status` должно быть `"True"`, а `observedGeneration` — совпадать с `metadata.generation`):
+
+   ```shell
+   d8 k get registryconfig registry -o jsonpath='{.status.conditions[?(@.type=="UpstreamValid")]}' | jq
+   ```
+
+   Проверьте, что агент применил актуальную конфигурацию на каждом узле (значение `APPLIED` совпадает с `GEN`, а `OK` равно `true`):
+
+   ```shell
+   d8 k get registrynodes -o custom-columns=NODE:.metadata.name,GEN:.metadata.generation,APPLIED:.status.observedGeneration,OK:.status.reconciled,BACKENDS:.status.activeBackends
+   ```
+
+   Убедитесь, что ConfigMap `registry-image-address` создан в неймспейсе `d8-system`:
+
+   ```shell
+   d8 k -n d8-system get configmap registry-image-address
+   ```
+
+1. Перезапустите Deployment `deckhouse`, чтобы под загрузил образ новой редакции:
+
+   ```shell
+   d8 k -n d8-system rollout restart deployment/deckhouse
+   ```
+
+   При первом переходе из `Unmanaged` в `Managed` Deckhouse меняет адрес образа на `registry.d8-system.svc:5001/system/deckhouse:<ВЕРСИЯ>` самостоятельно. Если модуль уже работал в режиме `Managed`, строка образа не меняется, поэтому требуется явный перезапуск.
+
+{{ take_care_deckhuse_imagepullbackoff }}
+
+1. Убедитесь, что редакция изменилась, и дождитесь завершения задач в очередях Deckhouse Platform.
+
+   Проверьте аннотацию редакции у Deployment `deckhouse`:
+
+   ```shell
+   d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io/edition}{"\n"}'
+   ```
+
+   Проверьте очереди Deckhouse Platform:
+
+   {{ wait_queue | regex_replace: "^", "   " }}
+
+1. Проверьте наличие подов с ошибками загрузки образов:
+
+   ```shell
+   d8 k get pods -A | awk 'NR==1 || /^d8-/' | grep -E 'ImagePullBackOff|ErrImagePull'
+   ```
+
+   Для каждого проблемного внешнего модуля выполните следующие действия, указав имя модуля:
+
+   1. Удалите ресурсы ModuleRelease модуля, чтобы после перезапуска Deckhouse загрузил версию из новой редакции, а не пытался восстановить версию из предыдущей:
+
+      ```shell
+      d8 k delete modulerelease -l module=<ИМЯ_МОДУЛЯ>
+      ```
+
+   1. **На всех [master-узлах](../../../glossary.html#master-node)** удалите загруженные файлы модуля:
+
+      ```shell
+      rm -rf /var/lib/deckhouse/downloaded/<ИМЯ_МОДУЛЯ>/
+      ```
+
+   1. Перезапустите Deckhouse:
+
+      ```shell
+      d8 k -n d8-system rollout restart deployment/deckhouse
+      ```
+
+1. Проверьте, не осталось ли подов с образами из хранилища предыдущей редакции:
+
+   {{ check_old_pods | regex_replace: "^", "   " }}
+
+1. **Только для Deckhouse Platform CSE** — установите `releaseChannel` в ModuleConfig `deckhouse`:
+
+   {{ enable_release_channel_cse | regex_replace: "^", "   " }}
+
+1. **Только для Deckhouse Platform CSE** — включите модуль `chrony`:
+
+   {{ enable_chrony_cse | regex_replace: "^", "   " }}
+
+#### Deckhouse Platform 1.77 и ниже (реализация v1)
+
+Эта процедура предназначена только для кластеров на Deckhouse Platform 1.77 и ниже, в которых используется реализация v1 модуля `registry`.
+
 {% alert level="warning" %}
 - Перед выполнением дальнейших шагов выполните подготовительные действия, описанные в разделе [«Подготовка к переключению»](#подготовка-к-переключению).
-- Данное переключение необходимо выполнять только в режиме `Unmanaged`. Убедитесь, что в кластере используется модуль `registry`. В moduleConfig `deckhouse` должны быть указаны параметры хранилища образов предыдущей редакции Deckhouse Platform в `Unmanaged` режиме работы. Если это не так, воспользуйтесь разделом [«Переключение без использования модуля registry»](#переключение-без-использования-модуля-registry): в Deckhouse Platform 1.78 и более поздних версиях реализации v1 модуля `registry` нет, поэтому перевести на неё кластер нельзя.
+- Данное переключение необходимо выполнять только в режиме `Unmanaged`. Убедитесь, что в кластере используется реализация v1 модуля `registry`. В ModuleConfig `deckhouse` должны быть указаны параметры хранилища образов предыдущей редакции Deckhouse Platform в режиме `Unmanaged`. Если это не так, воспользуйтесь разделом [«Переключение без использования модуля registry»](#переключение-без-использования-модуля-registry).
 - Данный способ не подходит для managed Kubernetes (EKS, AKS, GKE) и для Deckhouse Platform CSE **ниже** 1.73.
-- Переключние в CSE выполнятеся только из EE редакции.
+- Переключение на Deckhouse Platform CSE выполняется только с редакции Deckhouse Platform EE.
 {% endalert %}
 
 1. **Только для Deckhouse Platform CSE** — удалите поле `releaseChannel` в moduleConfig `deckhouse`:
@@ -938,6 +1138,12 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
 {{ take_care_deckhuse_imagepullbackoff }}
 
+1. **Только для Deckhouse Platform CSE** — подтвердите перезагрузку узлов:
+
+   Пока узлы ожидают подтверждения обновления, bashible не завершает настройку, а статус `registry-state` остаётся в состоянии `Ready: "False"`.
+
+   {{ cse_containerd_migration | regex_replace: "^", "   " }}
+
 1. Дождитесь переключения.
 
    Проверка статуса переключения:
@@ -1001,20 +1207,29 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
    d8 k get pods -A | awk 'NR==1 || /^d8-/' | grep -E 'ImagePullBackOff|ErrImagePull'
    ```
 
-   Для каждого проблемного модуля **на всех [master-узлах](../../../glossary.html#master-node)** выполните следующие команды, указав имя модуля:
+   Для каждого проблемного внешнего модуля выполните следующие действия, указав имя модуля:
 
-   ```shell
-   rm -rf /var/lib/deckhouse/downloaded/<ИМЯ_МОДУЛЯ>/
-   d8 k rollout restart deploy -n d8-system deckhouse
-   ```
+   1. Удалите ресурсы ModuleRelease модуля, чтобы после перезапуска Deckhouse загрузил доступную в новой редакции версию, а не пытался восстановить версию из предыдущей редакции:
+
+      ```shell
+      d8 k delete modulerelease -l module=<ИМЯ_МОДУЛЯ>
+      ```
+
+   1. **На всех [master-узлах](../../../glossary.html#master-node)** удалите загруженные файлы модуля:
+
+      ```shell
+      rm -rf /var/lib/deckhouse/downloaded/<ИМЯ_МОДУЛЯ>/
+      ```
+
+   1. Перезапустите Deckhouse:
+
+      ```shell
+      d8 k -n d8-system rollout restart deployment/deckhouse
+      ```
 
 1. Проверьте поды с образами из хранилища образов контейнеров для старой редакции:
 
    {{ check_old_pods | regex_replace: "^", "   " }}
-
-1. **Только для Deckhouse Platform CSE** — подтвердите перезагрузку узлов:
-
-   {{ cse_containerd_migration | regex_replace: "^", "   " }}
 
 1. **Только для Deckhouse Platform CSE** — удалите ресурс NodeGroupConfiguration, который использовался для миграции состояния containerd:
 
@@ -1049,8 +1264,16 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 
 {% alert level="warning" %}
 - Перед выполнением дальнейших шагов выполните подготовительные действия, описанные в разделе [«Подготовка к переключению»](#подготовка-к-переключению).
-- Перед применением, убедитесь, что модуль `registry` не используется в кластере. В ModuleConfig `deckhouse` должны отсутствовать параметры `registry`. Модуль `registry` должен быть выключен. Если это не так, выполните [миграцию на устаревший формат управления настройками хранилища образов компонентов Deckhouse Platform](../registry/managing-interaction.html#миграция-на-устаревший-формат-управления-настройками-хранилища-образов-компонентов-dp-без-модуля-registry).
-- Переключние в CSE выполнятеся только из EE редакции.
+- Перед переключением убедитесь, что модуль `registry` не управляет путём загрузки образов:
+  - **в Deckhouse Platform 1.78 и выше** ModuleConfig `registry` должен находиться в режиме `Unmanaged` (или быть выключен), а в кластере должны отсутствовать ресурс RegistryConfig `registry`, ConfigMap `d8-system/registry-image-address` и секрет `d8-system/registry-bashible-config`. Если модуль `registry` работает в режиме `Managed`, используйте раздел [«Переключение с помощью модуля registry»](#переключение-с-помощью-модуля-registry) либо предварительно переведите модуль в `Unmanaged` и дождитесь удаления RegistryConfig `registry`;
+  - **в Deckhouse Platform 1.77 и ниже** в ModuleConfig `deckhouse` должны отсутствовать параметры `registry`, модуль `registry` должен быть выключен, а секрет `registry-bashible-config` в неймспейсе `d8-system` должен отсутствовать. Проверить наличие секрета можно командой:
+
+    ```shell
+    d8 k -n d8-system get secret registry-bashible-config
+    ```
+
+    Если модуль `registry` включён или секрет `registry-bashible-config` существует (например, после неполного отключения модуля), выполните [миграцию на устаревший формат управления настройками хранилища образов компонентов Deckhouse Platform](../registry/managing-interaction.html#миграция-на-устаревший-формат-управления-настройками-хранилища-образов-компонентов-dp-без-модуля-registry). Пока секрет существует, bashible считает модуль `registry` активным и отклоняет конфигурацию containerd v1 в `/etc/containerd/conf.d/`.
+- Переключение на Deckhouse Platform CSE выполняется только с редакции Deckhouse Platform EE.
 {% endalert %}
 
 Выберите целевую редакцию:
@@ -1172,12 +1395,25 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
    d8 k get pods -A | awk 'NR==1 || /^d8-/' | grep -E 'ImagePullBackOff|ErrImagePull'
    ```
 
-   Для каждого проблемного модуля **на всех master-узлах** выполните следующие команды, указав имя модуля:
+   Для каждого проблемного внешнего модуля выполните следующие действия, указав имя модуля:
 
-   ```shell
-   rm -rf /var/lib/deckhouse/downloaded/<ИМЯ_МОДУЛЯ>/
-   d8 k rollout restart deploy -n d8-system deckhouse
-   ```
+   1. Удалите ресурсы ModuleRelease модуля, чтобы после перезапуска Deckhouse загрузил доступную в новой редакции версию, а не пытался восстановить версию из предыдущей редакции:
+
+      ```shell
+      d8 k delete modulerelease -l module=<ИМЯ_МОДУЛЯ>
+      ```
+
+   1. **На всех master-узлах** удалите загруженные файлы модуля:
+
+      ```shell
+      rm -rf /var/lib/deckhouse/downloaded/<ИМЯ_МОДУЛЯ>/
+      ```
+
+   1. Перезапустите Deckhouse:
+
+      ```shell
+      d8 k -n d8-system rollout restart deployment/deckhouse
+      ```
 
 1. Проверьте поды с образами из хранилища образов контейнеров для старой редакции:
 
@@ -1311,12 +1547,25 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
    d8 k get pods -A | awk 'NR==1 || /^d8-/' | grep -E 'ImagePullBackOff|ErrImagePull'
    ```
 
-   Для каждого проблемного модуля **на всех master-узлах** выполните следующие команды, указав имя модуля:
+   Для каждого проблемного внешнего модуля выполните следующие действия, указав имя модуля:
 
-   ```shell
-   rm -rf /var/lib/deckhouse/downloaded/<ИМЯ_МОДУЛЯ>/
-   d8 k rollout restart deploy -n d8-system deckhouse
-   ```
+   1. Удалите ресурсы ModuleRelease модуля, чтобы после перезапуска Deckhouse загрузил доступную в новой редакции версию, а не пытался восстановить версию из предыдущей редакции:
+
+      ```shell
+      d8 k delete modulerelease -l module=<ИМЯ_МОДУЛЯ>
+      ```
+
+   1. **На всех master-узлах** удалите загруженные файлы модуля:
+
+      ```shell
+      rm -rf /var/lib/deckhouse/downloaded/<ИМЯ_МОДУЛЯ>/
+      ```
+
+   1. Перезапустите Deckhouse:
+
+      ```shell
+      d8 k -n d8-system rollout restart deployment/deckhouse
+      ```
 
 1. Проверьте поды с образами из хранилища образов контейнеров для старой редакции:
 
@@ -1347,6 +1596,10 @@ deckhouse=registry-cse.deckhouse.ru/deckhouse/cse:$DECKHOUSE_VERSION
 1. Установите `releaseChannel` в moduleConfig `deckhouse`:
 
    {{ enable_release_channel_cse | regex_replace: "^", "   " }}
+
+1. Включите модуль `chrony`:
+
+   {{ enable_chrony_cse | regex_replace: "^", "   " }}
 
 {% endtab %}
 
