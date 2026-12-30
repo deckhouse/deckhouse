@@ -1657,6 +1657,8 @@
  - **[deckhouse]** Fixed the `D8CloudProviderDVPMigrationPending` alert that kept firing after the migration resources were applied. [#23241](https://github.com/deckhouse/deckhouse/pull/23241)
  - **[deckhouse]** Fixes cluster bootstrap getting stuck when `capdvp-controller-manager` and the validation webhook cannot reach the API server and DNS before the CNI is ready. [#23340](https://github.com/deckhouse/deckhouse/pull/23340)
  - **[deckhouse]** Gate the package status summary on the workload health report [#22714](https://github.com/deckhouse/deckhouse/pull/22714)
+ - **[deckhouse]** Include libgcc and libstdc++ in the Deckhouse controller and webhook-handler images so Python hooks and webhooks with manylinux wheels load without ImportError.
+    The Deckhouse controller and webhook-handler pods will restart.
  - **[deckhouse]** Keep the CNI configuration source priority annotation on Secret kube-system/d8-cni-configuration owned by the deckhouse-hook field manager, so nelm no longer prunes it on cloud-provider converges
  - **[deckhouse]** Module and Application status conditions now re-sync periodically, so a stale Scaled condition is repaired automatically instead of persisting until the workload changes. [#23165](https://github.com/deckhouse/deckhouse/pull/23165)
  - **[deckhouse]** Objects labeled `heritage: deckhouse` can no longer be modified by attaching changes to the pod template restart annotation or to a ModuleSource scan interval change. [#22257](https://github.com/deckhouse/deckhouse/pull/22257)
@@ -1697,6 +1699,7 @@
  - **[dhctl]** Bootstrap of a cluster without ClusterConfiguration no longer requires podSubnetCIDR and serviceSubnetCIDR.
  - **[dhctl]** Bumped lib-connection to v0.16.1. SSH commands no longer leak file descriptors and goroutines, and stopping an SSH client no longer kills every kubectl and d8 k proxy process on the node.
  - **[dhctl]** Configure the d8-system namespace with the privileged Pod Security enforcement level during Deckhouse bootstrap. [#22795](https://github.com/deckhouse/deckhouse/pull/22795)
+ - **[dhctl]** Delete the Kubernetes Node before recreating a CloudPermanent VM during `dhctl converge`.
  - **[dhctl]** Destroy and abort of a static cluster fail instead of reporting success when a master was not cleaned up because of an ssh error or a cleanup timeout.
  - **[dhctl]** Destroy no longer deletes the static CAPI Cluster, which made CAPS wipe masters added from StaticInstances and broke etcd quorum before dhctl cleaned them.
  - **[dhctl]** Detect conflicts with the reserved deckhouse UID/GID during preflight.
