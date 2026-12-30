@@ -171,7 +171,7 @@ func (c *CloudPermanentNodeGroupController) updateNode(ctx *context.Context, nod
 		AdditionalStateSaverDestinations: []infrastructure.SaverDestination{
 			infrastructurestate.NewNodeStateSaver(ctx, nodeName, nodeGroupName, nodeGroupSettingsFromConfig),
 		},
-		Hook: &infrastructure.DummyHook{},
+		Hook: newHookForUpdatePipeline(ctx, nodeName),
 	}, ctx.ChangesSettings().AutomaticSettings)
 	if err != nil {
 		return err
