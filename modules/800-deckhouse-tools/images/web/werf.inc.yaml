@@ -75,7 +75,7 @@ secrets:
   env: CI_JOB_TOKEN
 shell:
   beforeInstall:
-    - pm install git make coreutils findutils file jq pkgconf gnu-glibc-devel btrfs-progs-devel task
+    - pm install git curl make coreutils findutils file jq pkgconf gnu-glibc-devel btrfs-progs-devel task
   install:
     - export GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
     - export PRIVATE_REPO=$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO)
