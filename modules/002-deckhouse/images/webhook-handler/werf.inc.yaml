@@ -204,7 +204,7 @@ git:
 {{- include "pm_binaries_artifact" (dict
       "Images" $.Images
       "name" (printf "%s/%s-pm-artifact" $.ModuleName $.ImageName)
-      "packages" "bash findutils gawk grep sed jq yq semver coreutils"
+      "packages" "bash findutils gawk grep pcre2 sed jq yq semver coreutils"
       "binaries" (print
         "/usr/bin/bash:/bin/bash"
         " /usr/bin/find /usr/bin/xargs /usr/bin/awk /usr/bin/gawk"

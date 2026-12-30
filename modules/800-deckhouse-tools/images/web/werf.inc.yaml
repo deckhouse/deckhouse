@@ -72,7 +72,7 @@ secrets:
   value: {{ .DECKHOUSE_PRIVATE_REPO }}
 shell:
   beforeInstall:
-    - pm install git ssh-static make coreutils findutils file jq pkgconf gnu-glibc-devel btrfs-progs-devel task
+    - pm install git ssh-static curl make coreutils findutils file jq pkgconf gnu-glibc-devel btrfs-progs-devel task
   install:
     - export GOPROXY="$(cat /run/secrets/GOPROXY)" GOSUMDB="$(cat /run/secrets/GOSUMDB)"
     - export PRIVATE_REPO=$(cat /run/secrets/DECKHOUSE_PRIVATE_REPO)

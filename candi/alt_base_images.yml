@@ -1,11 +1,11 @@
-# version=v4.0.26
+# version=v4.0.32
 REGISTRY_PATH: registry.deckhouse.ru/container-factory
-base/distroless: "sha256:d496a1a1a733b5df71cc2099dcf2d523c8355eb16f8051ad841d0dadd9c1a76c" # from: scratch
-builder/distroless: "sha256:a26ed5f4eef616f5c7696ad3947b3efed7fcec13fd0af5981f0e4f16c63e7a90" # from: builder/distroless-1.0
-builder/golang-1.25: "sha256:60d2e4f24e57f45366018c1d5aaf5c7c278ba4918a1e0391ea0eb5c30197a6b0" # from: builder/golang-1.25-1.0
-builder/golang-1.26: "sha256:9e22ff38343673d5522f535f8966bb36c376726927699c8ff475b4bb4b8271a1" # from: builder/golang-1.26-1.0
-builder/golang-1.27: "sha256:9213c02155f5b42f2b92854ddabeac75c55089690134534fc85271d9759714e2" # from: builder/golang-1.27-1.0
-builder/golang: "sha256:9213c02155f5b42f2b92854ddabeac75c55089690134534fc85271d9759714e2" # from: builder/golang-1.27-1.0
-builder/c: "sha256:bee81bab650da7fbc4a762f92ce84c2cf37796495bc5cf3ed9adf9e9536bcf0c" # from: builder/c-1.0
-builder/c-svace: "sha256:a53e85bf61092cb1976fd7124553de5239a09620292cf2a237b9d3b4b013c58a" # from: builder/c-svace-1.0
+base/distroless: "sha256:7da4881290d9ddb6ee719a7cd0ce11f99d222e5d55e98c31fa20ddb0ac8b57e1" # from: scratch
+builder/distroless: "sha256:08e7143c442428fb23d69d371244798c8ae5f6654ac8f70baacf168bb610838c" # from: builder/distroless-1.0
+builder/golang-1.25: "sha256:4e5536e454fca1919b386f2b87f2b19e575fa5a6ac240dcfdb4456e8c27c7e11" # from: builder/golang-1.25-1.0
+builder/golang-1.26: "sha256:ab4181dd6457b6af9cd7d0723b5b233a95176df7496387909cfbf9515be2a0f1" # from: builder/golang-1.26-1.0
+builder/golang-1.27: "sha256:414b74e7fb72415d0e81055a69ff410562725f196bb943ae5d437c0e7a330ded" # from: builder/golang-1.27-1.0
+builder/golang: "sha256:414b74e7fb72415d0e81055a69ff410562725f196bb943ae5d437c0e7a330ded" # from: builder/golang-1.27-1.0
+builder/c: "sha256:0f0bd7584ad9dd783537ab866de6ae6725fc8778cbbcee1a2d640a20396bbac0" # from: builder/c-1.0
+builder/c-svace: "sha256:95b2eb7a6da53bcce59e72e36fa50fe99b1c1be9f79ccce01232c45f3417a0b8" # from: builder/c-svace-1.0
 builder/src: "sha256:4cdfb8a40a92567879794cc4f39ed753cd801a83f41543589ec6d350ea8f2106" # from: builder/src-1.0
