@@ -297,6 +297,16 @@ Six details in the gate matter:
 - `.Values.global` is parenthesized, so a chart rendered with no global values at all falls back to
   `dev` instead of failing on a nil pointer.
 
+Use this version check only to choose between the legacy and new RBACv2 schemes.
+To determine whether you can include a field in a manifest, check the schema of the corresponding CRD in the cluster.
+
+For example, on a `dev` build from the `release-1.77` branch, the version check returns `true` even though
+the GrantableClusterResourceDefinition schema does not declare `spec.catalogFields`. If you include this field
+in the manifest, the API server rejects the object during Server-Side Apply, and the module fails to install.
+
+For an example of how to check the CRD schema, see
+[Supporting earlier Deckhouse Platform versions](../../../160-multitenancy-manager/docs/USAGE.md#supporting-earlier-deckhouse-platform-versions).
+
 The module's own template tests need attention, because a test that looks up a ClusterRole by name
 finds it only in the branch its render selects, and a harness that leaves `global.deckhouseVersion`
 unset renders the new scheme. Set the version explicitly in such a test and cover both branches; that

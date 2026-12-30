@@ -1964,6 +1964,56 @@ Invalid paths and `catalogFields` without `grantedResource` are refused when the
 d8 k describe grantableclusterresourcedefinition myclusterresources
 ```
 
+#### Supporting earlier Deckhouse Platform versions
+
+The GrantableClusterResourceDefinition and GrantableClusterResourceReference CRDs gain fields from release to release:
+
+| Field | Available since Deckhouse Platform version |
+|---|---|
+| GrantableClusterResourceDefinition `spec.catalogFields`, `spec.reserved` | 1.78 |
+| GrantableClusterResourceReference `spec.fieldPaths[].message`, `spec.fieldPaths[].resources` | 1.78 |
+| GrantableClusterResourceDefinition `spec.defaultFrom.additionalAnnotationKeys` | 1.79 |
+| GrantableClusterResourceReference `spec.fieldPaths[].missingPath`, `spec.fieldPaths[].missingName` | 1.79 |
+
+When installing or upgrading a module, Deckhouse Platform applies its manifests using Server-Side Apply with strict field validation. If a manifest contains a field that the CRD schema in the cluster does not declare, the API server rejects the object with the error `field not declared in schema`.
+
+The module then fails to install or upgrade. This can block the installation or upgrade of modules that depend on it. Before adding a field to the manifest, check whether the CRD in the cluster supports it.
+
+Do not decide by `global.deckhouseVersion`. A Deckhouse Platform build from a branch reports the version `dev`, both for the main branch and for a release branch, so the version does not tell whether the field is there. Read the CRD instead. For example, a hook of the module subscribes to the CRD and saves the result to the module values:
+
+```yaml
+kubernetes:
+- name: grantCRDs
+  apiVersion: apiextensions.k8s.io/v1
+  kind: CustomResourceDefinition
+  nameSelector:
+    matchNames:
+    - grantableclusterresourcedefinitions.multitenancy.deckhouse.io
+  jqFilter: '[.spec.versions[]? | select(.name == "v1alpha1") | .schema.openAPIV3Schema.properties.spec.properties | has("catalogFields")] | first // false'
+```
+
+The template renders the field by that value:
+
+{% raw %}
+
+```yaml
+spec:
+  grantedResource:
+    apiGroup: my.example.com
+    kind: MyClusterResource
+  {{- if .Values.myModule.internal.grantsCRDCatalogFields }}
+  catalogFields:
+    - name: tier
+      path: $.spec.tier
+  {{- end }}
+```
+
+{% endraw %}
+
+If omitting a field changes which resources a check applies to, use the fields available in the cluster to keep the same scope. For example, if `spec.fieldPaths[]` does not support `resources`, create a separate GrantableClusterResourceReference for each group of resources that share the same field paths. List those resources in `spec.rule.resources`.
+
+If you omit the only matching GrantableClusterResourceReference, the webhook skips the availability check for the project.
+
 #### Using x-deckhouse-grantable-resource in Deckhouse Platform application settings
 
 To manage access to cluster-wide resources in Deckhouse Platform application settings, use the `x-deckhouse-grantable-resource` OpenAPI extension. In this case, deckhouse-controller automatically checks the availability of the specified resource and assigns the default value when necessary. You do not need to create GrantableClusterResourceReference manually.
