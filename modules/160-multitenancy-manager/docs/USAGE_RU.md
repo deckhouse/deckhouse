@@ -2143,6 +2143,56 @@ spec:
 d8 k describe grantableclusterresourcedefinition myclusterresources
 ```
 
+#### Поддержка более ранних версий Deckhouse Platform
+
+В CRD GrantableClusterResourceDefinition и GrantableClusterResourceReference от релиза к релизу появляются новые поля:
+
+| Поле | В какой версии Deckhouse Platform появилось |
+|---|---|
+| GrantableClusterResourceDefinition `spec.catalogFields`, `spec.reserved` | 1.78 |
+| GrantableClusterResourceReference `spec.fieldPaths[].message`, `spec.fieldPaths[].resources` | 1.78 |
+| GrantableClusterResourceDefinition `spec.defaultFrom.additionalAnnotationKeys` | 1.79 |
+| GrantableClusterResourceReference `spec.fieldPaths[].missingPath`, `spec.fieldPaths[].missingName` | 1.79 |
+
+При установке и обновлении модуля Deckhouse Platform применяет его манифесты через Server-Side Apply со строгой проверкой полей. Если схема CRD в кластере не содержит указанного в манифесте поля, API-сервер отклоняет объект с ошибкой `field not declared in schema`.
+
+В этом случае модуль не удаётся установить или обновить. Это может заблокировать установку и обновление зависимых модулей. Поэтому перед добавлением поля в манифест проверьте, поддерживает ли его CRD в кластере.
+
+Не принимайте решение по `global.deckhouseVersion`. Сборка Deckhouse Platform из ветки сообщает версию `dev` — и для основной ветки, и для релизной, поэтому по версии нельзя понять, есть ли поле. Вместо этого читайте CRD. Например, хук модуля подписывается на CRD и сохраняет результат в values модуля:
+
+```yaml
+kubernetes:
+- name: grantCRDs
+  apiVersion: apiextensions.k8s.io/v1
+  kind: CustomResourceDefinition
+  nameSelector:
+    matchNames:
+    - grantableclusterresourcedefinitions.multitenancy.deckhouse.io
+  jqFilter: '[.spec.versions[]? | select(.name == "v1alpha1") | .schema.openAPIV3Schema.properties.spec.properties | has("catalogFields")] | first // false'
+```
+
+Шаблон рендерит поле по этому значению:
+
+{% raw %}
+
+```yaml
+spec:
+  grantedResource:
+    apiGroup: my.example.com
+    kind: MyClusterResource
+  {{- if .Values.myModule.internal.grantsCRDCatalogFields }}
+  catalogFields:
+    - name: tier
+      path: $.spec.tier
+  {{- end }}
+```
+
+{% endraw %}
+
+Если без поля меняется область действия проверки, используйте другие поля схемы CRD, чтобы сохранить эту область. Например, если CRD не поддерживает `spec.fieldPaths[].resources`, создайте отдельную GrantableClusterResourceReference для каждой группы ресурсов с одинаковыми путями и перечислите эти ресурсы в `spec.rule.resources`.
+
+Если пропустить единственную подходящую GrantableClusterResourceReference, вебхук не проверит доступность ресурса для проекта.
+
 #### Использование x-deckhouse-grantable-resource в настройках приложений Deckhouse Platform
 
 Для управления доступом к cluster-wide-ресурсам в настройках приложений Deckhouse Platform используйте OpenAPI-расширение `x-deckhouse-grantable-resource`. В этом случае deckhouse-контроллер автоматически проверяет доступность указанного ресурса и при необходимости подставляет значение по умолчанию. Создавать GrantableClusterResourceReference вручную не требуется.
