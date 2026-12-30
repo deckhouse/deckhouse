@@ -18,7 +18,10 @@ import (
 	"context"
 	"fmt"
 
+	dhlog "fox.flant.com/deckhouse/cluster-and-infrastructure/libs/lib-dhctl/pkg/logger"
+
 	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure"
+	"github.com/deckhouse/deckhouse/dhctl/pkg/infrastructure/plan"
 	"github.com/deckhouse/deckhouse/dhctl/pkg/kubernetes"
 	infra_utils "github.com/deckhouse/deckhouse/dhctl/pkg/operations/converge/infrastructure/utils"
 )
@@ -59,5 +62,48 @@ func (h *HookForDestroyPipeline) IsReady() error {
 }
 
 func (h *HookForDestroyPipeline) AfterAction(context.Context, infrastructure.RunnerInterface, error) error {
+	return nil
+}
+
+type hookForUpdatePipeline struct {
+	getter   kubernetes.KubeClientProviderWithCtx
+	nodeName string
+}
+
+func newHookForUpdatePipeline(getter kubernetes.KubeClientProviderWithCtx, nodeName string) *hookForUpdatePipeline {
+	return &hookForUpdatePipeline{
+		getter:   getter,
+		nodeName: nodeName,
+	}
+}
+
+func (h *hookForUpdatePipeline) BeforeAction(ctx context.Context, runner infrastructure.RunnerInterface) (bool, error) {
+	if runner.GetChangesInPlan() != plan.HasDestructiveChanges {
+		return false, nil
+	}
+
+	if !runner.HasVMDestruction() {
+		dhlog.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("Plan has destructive changes, but not for node %q VM. Skipping node deletion.", h.nodeName))
+		return false, nil
+	}
+
+	kubeClient, err := h.getter.KubeClientCtx(ctx)
+	if err != nil {
+		return false, fmt.Errorf("Could not get kube client: %w", err)
+	}
+
+	err = infra_utils.DeleteNodeObjectFromCluster(ctx, kubeClient, h.nodeName)
+	if err != nil {
+		return false, fmt.Errorf("failed to delete node object '%s' from cluster: %w", h.nodeName, err)
+	}
+
+	return false, nil
+}
+
+func (h *hookForUpdatePipeline) IsReady() error {
+	return nil
+}
+
+func (h *hookForUpdatePipeline) AfterAction(context.Context, infrastructure.RunnerInterface, error) error {
 	return nil
 }

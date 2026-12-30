@@ -419,7 +419,7 @@ func (r *Runner) runBeforeActionAndWaitReady(ctx context.Context) error {
 	return nil
 }
 
-func (r *Runner) isSkipChanges(ctx context.Context) (bool, error) {
+func (r *Runner) isSkipChanges(_ context.Context) (bool, error) {
 	// first verify destructive change
 	if r.changesInPlan == plan.HasDestructiveChanges && r.changeSettings.AutoDismissDestructive {
 		// skip plan
@@ -444,7 +444,7 @@ func (r *Runner) isSkipChanges(ctx context.Context) (bool, error) {
 		}
 	}
 
-	return false, r.runBeforeActionAndWaitReady(ctx)
+	return false, nil
 }
 
 // refreshVariablesAndReplanBeforeVMDestruction rebuilds a plan that destroys a VM
@@ -545,6 +545,12 @@ func (r *Runner) Apply(ctx context.Context) error {
 				return r.stateChecker(st)
 			})
 			if err != nil {
+				return err
+			}
+		}
+
+		if r.changesInPlan != plan.HasNoChanges {
+			if err := r.runBeforeActionAndWaitReady(ctx); err != nil {
 				return err
 			}
 		}

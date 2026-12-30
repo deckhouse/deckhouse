@@ -243,6 +243,10 @@ func WaitForSingleNodeBecomeReady(ctx context.Context, kubeCl *client.Kubernetes
 				return err
 			}
 
+			if node.DeletionTimestamp != nil {
+				return fmt.Errorf("node %q is terminating", nodeName)
+			}
+
 			for _, cond := range node.Status.Conditions {
 				if cond.Type != corev1.NodeReady {
 					continue
