@@ -355,6 +355,17 @@ func compileNodePatches(
 	return out
 }
 
+func groupNetworkInterface(iface deckhousev1alpha1.GroupExtensionNetworkInterface) deckhousev1alpha1.NodeExtensionNetworkInterface {
+	return deckhousev1alpha1.NodeExtensionNetworkInterface{
+		Name:   iface.Name,
+		Type:   iface.Type,
+		VLAN:   iface.VLAN,
+		MTU:    iface.MTU,
+		DHCP4:  iface.DHCP4,
+		Routes: iface.Routes,
+	}
+}
+
 func matchingPatchEntries(ngName string, node *corev1.Node, in clusterInputs) []patchEntry {
 	var entries []patchEntry
 
@@ -366,14 +377,7 @@ func matchingPatchEntries(ngName string, node *corev1.Node, in clusterInputs) []
 		var netIfaces []deckhousev1alpha1.NodeExtensionNetworkInterface
 		if nger.Spec.Network != nil {
 			for _, iface := range nger.Spec.Network.Interfaces {
-				netIfaces = append(netIfaces, deckhousev1alpha1.NodeExtensionNetworkInterface{
-					Name:   iface.Name,
-					Type:   iface.Type,
-					VLAN:   iface.VLAN,
-					MTU:    iface.MTU,
-					DHCP4:  iface.DHCP4,
-					Routes: iface.Routes,
-				})
+				netIfaces = append(netIfaces, groupNetworkInterface(iface))
 			}
 		}
 		entries = append(entries, patchEntry{
@@ -486,6 +490,31 @@ func sameExtension(a, b deckhousev1alpha1.NodeExtension) bool {
 		a.Path == b.Path
 }
 
+func extensionIssue(ext deckhousev1alpha1.NodeExtension) nodePatchIssue {
+	switch {
+	case ext.Name == "" || ext.Digest == "":
+		return nodePatchIssue{
+			State:   deckhousev1alpha1.RequestNodeStateFailed,
+			Reason:  reasonInvalidExtension,
+			Message: "extension must set both name and digest",
+		}
+	case ext.Kind == deckhousev1alpha1.ExtensionKindPackage && len(ext.KernelModules) > 0:
+		return nodePatchIssue{
+			State:   deckhousev1alpha1.RequestNodeStateFailed,
+			Reason:  reasonNotDeliverable,
+			Message: "kernel modules load only from a SystemExtension",
+		}
+	case deckhousev1alpha1.IsReservedExtensionName(ext.Name):
+		return nodePatchIssue{
+			State:   deckhousev1alpha1.RequestNodeStateFailed,
+			Reason:  reasonReservedName,
+			Message: fmt.Sprintf("extension name %q is reserved for a platform extension", ext.Name),
+		}
+	}
+
+	return nodePatchIssue{}
+}
+
 // compileExtensionsSection returns acceptedExts[ref][extName] so kernel module
 // compilation only pulls embedded modules from winning/deduped SystemExtensions.
 func compileExtensionsSection(
@@ -506,28 +535,8 @@ func compileExtensionsSection(
 				if ext.Kind != nodeKind {
 					continue
 				}
-				if ext.Name == "" || ext.Digest == "" {
-					recordIssue(out, e.Ref, nodePatchIssue{
-						State:   deckhousev1alpha1.RequestNodeStateFailed,
-						Reason:  reasonInvalidExtension,
-						Message: "extension must set both name and digest",
-					})
-					continue
-				}
-				if nodeKind == deckhousev1alpha1.ExtensionKindPackage && len(ext.KernelModules) > 0 {
-					recordIssue(out, e.Ref, nodePatchIssue{
-						State:   deckhousev1alpha1.RequestNodeStateFailed,
-						Reason:  reasonNotDeliverable,
-						Message: "kernel modules load only from a SystemExtension",
-					})
-					continue
-				}
-				if deckhousev1alpha1.IsReservedExtensionName(ext.Name) {
-					recordIssue(out, e.Ref, nodePatchIssue{
-						State:   deckhousev1alpha1.RequestNodeStateFailed,
-						Reason:  reasonReservedName,
-						Message: fmt.Sprintf("extension name %q is reserved for a platform extension", ext.Name),
-					})
+				if issue := extensionIssue(ext); issue.Reason != "" {
+					recordIssue(out, e.Ref, issue)
 					continue
 				}
 				if conflict, lost := platformConflict(ext, platformPackages); lost {

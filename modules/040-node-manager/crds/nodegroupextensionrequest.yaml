@@ -45,7 +45,7 @@ spec:
 
             Deckhouse Engine nodes support system extensions (`SystemExtension`), kernel modules, `sysctl` settings, directory bind mounts under `/var`, and VLAN interfaces without static IP addresses. Generic OS nodes support registry packages (`Package`) only. Each node receives only the settings it supports.
 
-            If the selected groups exist but none supports the requested settings, the `Accepted` condition is `False` with the reason `NotDeliverable`. Before the first application, the request remains pending on a matching node until its agent reports `NodeConfigPatchV1` in `status.agent.capabilities` of NodeConfig.
+            If the groups are listed by name and none of the existing ones supports the requested settings, the `Accepted` condition is `False` with the reason `NotDeliverable`. With `["*"]`, such a request is `Ready` with the reason `NoNodesSelected` and takes effect when a suitable group appears. Before the first application, the request remains pending on a matching node until its agent reports `NodeConfigPatchV1` in `status.agent.capabilities` of NodeConfig.
 
             To override settings for a single node or assign static IPv4 addresses to its VLAN interfaces, create a NodeExtensionRequest with `spec.nodeName`.
           required:

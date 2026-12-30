@@ -359,6 +359,9 @@ func nerReachesNoNode(reach nerReach, nodes []corev1.Node) string {
 		empty = append(empty, group)
 	}
 	var more []string
+	if len(reach.selected) > 0 && len(reach.targets) == 0 {
+		more = append(more, "no NodeGroup in the cluster installs this kind of extension")
+	}
 	if len(unlabelled) > 0 {
 		more = append(more, fmt.Sprintf("no node of NodeGroup(s) %s has the labels from nodeSelector", strings.Join(unlabelled, ", ")))
 	}
@@ -392,7 +395,8 @@ func nerStatusReason(ner *deckhousev1alpha1.NodeExtensionRequest, conflicts map[
 	if kind == deckhousev1alpha1.ExtensionKindPackage && len(ner.Spec.Extension.KernelModules) > 0 {
 		return reasonNotDeliverable, "kernel modules load only from a system extension, and this image is a registry package. No node installs it"
 	}
-	if len(reach.selected) > 0 && len(reach.targets) == 0 {
+	// An empty selector means "wherever it works", so having nowhere to go is not a fault.
+	if len(ner.Spec.NodeGroupSelector.MatchNames) > 0 && len(reach.selected) > 0 && len(reach.targets) == 0 {
 		return reasonNotDeliverable, notDeliverableMessage(kind, reach)
 	}
 	return "", ""

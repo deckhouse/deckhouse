@@ -157,7 +157,7 @@ spec:
                         - `Package`: a registry package. The node agent installs it on the selected nodes that bashible configures.
                         - `SystemExtension`: a system extension. The node agent merges it on the selected Deckhouse Engine nodes.
 
-                        Nodes of groups of the other type do not receive the image. If none of the selected groups installs extensions of this kind, the `Accepted` condition reports the `NotDeliverable` reason.
+                        Nodes of groups of the other type do not receive the image. If at least one group listed in `spec.nodeGroupSelector.matchNames` exists but none of the existing listed groups installs extensions of this kind, the `Accepted` condition reports the `NotDeliverable` reason. If the list is empty and no group in the cluster installs them, the request is `Ready` with the `NoNodesSelected` reason.
 
                         Cannot be changed after creation. To change the kind, delete the request and create it again.
                     repository:
@@ -644,12 +644,12 @@ spec:
                     - `ReservedName`: The name belongs to a platform extension.
                     - `Conflict`: An older request of the same kind already uses this name or digest, or the platform installs a registry package with this name or digest on the same nodes.
                     - `KernelModuleConflict`: An older request already loads one of the kernel modules with different parameters.
-                    - `NotDeliverable`: None of the selected NodeGroups installs extensions of this kind.
+                    - `NotDeliverable`: At least one named NodeGroup exists, but none of the existing named NodeGroups supports the requested settings; or the NodeGroup of the node in `spec.nodeName` does not support them.
 
                     `Ready` shows whether all matching nodes have applied the requested settings (including the extension digest for extension entries):
 
                     - `True` with the `AllNodesApplied` reason: Every matching node has applied the settings.
-                    - `True` with the `NoNodesSelected` reason: For a legacy selector request, no nodes match the selected NodeGroups or `nodeSelector`.
+                    - `True` with the `NoNodesSelected` reason: For a legacy selector request, no nodes match the selected NodeGroups or `nodeSelector`, or the request names no NodeGroups and none in the cluster installs extensions of this kind.
                     - `False` with the `RolloutInProgress` reason: Some nodes are still applying settings, waiting for cleanup, or the target node does not exist yet.
                     - `False` with the `RefusedByNodes` reason: At least one node failed validation, failed to apply, or hit a conflict.
                     - `False` with the `NotAccepted` reason: The `Accepted` condition is `False`.

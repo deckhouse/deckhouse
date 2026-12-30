@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -301,7 +302,14 @@ func (r *Reconciler) updateNGERStatus(
 	}
 	slices.Sort(matchedNodes)
 
-	notDeliverable := len(selectedAll) > 0 && len(matchedGroups) == 0
+	// "*" means "wherever it works", so having nowhere to go is not a fault; named groups
+	// that support nothing of the request are.
+	var refused nodePatchIssue
+	if !slices.Contains(nger.Spec.NodeGroups, "*") && len(selectedAll) > 0 && len(matchedGroups) == 0 {
+		refused = notDeliverableIssue()
+	} else if len(matchedNodes) == 0 {
+		refused = invalidNGERIssue(nger.Spec)
+	}
 	summary := evaluatePatchFleet(ref, matchedNodes, f, compiledByNode)
 
 	desired := nger.Status.DeepCopy()
@@ -313,7 +321,7 @@ func (r *Reconciler) updateNGERStatus(
 	desired.PendingNodes = summary.pending
 	desired.Nodes = summary.nodes
 
-	accepted, ready := buildPatchConditions(nger.Generation, notDeliverable, "", summary, len(matchedNodes))
+	accepted, ready := buildPatchConditions(nger.Generation, refused, "", summary, len(matchedNodes))
 	meta.SetStatusCondition(&desired.Conditions, accepted)
 	meta.SetStatusCondition(&desired.Conditions, ready)
 	desired.Phase = requestPhase(accepted, ready)
@@ -338,7 +346,7 @@ func (r *Reconciler) updatePerNodeNERStatus(
 
 	var matchedGroups []string
 	var matchedNodes []string
-	notDeliverable := false
+	var refused nodePatchIssue
 	missingTargetNode := ""
 
 	if node, exists := nodeByName[ner.Spec.NodeName]; exists {
@@ -349,7 +357,7 @@ func (r *Reconciler) updatePerNodeNERStatus(
 				matchedGroups = []string{ngName}
 				matchedNodes = []string{node.Name}
 			} else {
-				notDeliverable = true
+				refused = notDeliverableIssue()
 			}
 		} else {
 			missingTargetNode = ner.Spec.NodeName
@@ -377,7 +385,7 @@ func (r *Reconciler) updatePerNodeNERStatus(
 	desired.PendingNodes = summary.pending
 	desired.Nodes = summary.nodes
 
-	accepted, ready := buildPatchConditions(ner.Generation, notDeliverable, missingTargetNode, summary, len(matchedNodes))
+	accepted, ready := buildPatchConditions(ner.Generation, refused, missingTargetNode, summary, len(matchedNodes))
 	meta.SetStatusCondition(&desired.Conditions, accepted)
 	meta.SetStatusCondition(&desired.Conditions, ready)
 	desired.Phase = requestPhase(accepted, ready)
@@ -855,9 +863,97 @@ func patchPendingReason(f fleet, nc *internalv1alpha1.NodeConfig, fallback strin
 	return fallback
 }
 
+func notDeliverableIssue() nodePatchIssue {
+	return nodePatchIssue{Reason: reasonNotDeliverable, Message: "none of the selected NodeGroups supports the requested patch sections"}
+}
+
+func invalidNGERIssue(spec deckhousev1alpha1.NodeGroupExtensionRequestSpec) nodePatchIssue {
+	type digestKey struct {
+		kind   deckhousev1alpha1.ExtensionKind
+		digest string
+	}
+
+	byDigest := make(map[digestKey]string)
+
+	for _, ext := range spec.Extensions {
+		if issue := extensionIssue(ext); issue.Reason != "" {
+			return issue
+		}
+
+		key := digestKey{kind: ext.Kind, digest: ext.Digest}
+		if name, taken := byDigest[key]; taken && name != ext.Name {
+			return nodePatchIssue{
+				Reason:  reasonConflict,
+				Message: fmt.Sprintf("extension digest %s is already used by extension %q", ext.Digest, name),
+			}
+		}
+
+		byDigest[key] = ext.Name
+	}
+
+	if spec.Kernel != nil {
+		for _, k := range slices.Sorted(maps.Keys(spec.Kernel.Sysctl)) {
+			if bad, msg := isForbiddenSysctl(k, spec.Kernel.Sysctl[k]); bad {
+				return nodePatchIssue{Reason: "ForbiddenSysctl", Message: msg}
+			}
+		}
+
+		if len(spec.Kernel.Sysctl) > maxMergedSysctlKeys {
+			return nodePatchIssue{
+				Reason:  "CapacityExceeded",
+				Message: fmt.Sprintf("merged sysctl keys would exceed limit of %d", maxMergedSysctlKeys),
+			}
+		}
+	}
+
+	if spec.Storage != nil {
+		byBind := make(map[string]deckhousev1alpha1.ExtensionMountSpec)
+
+		for _, m := range spec.Storage.Mounts {
+			if err := validateExtensionMountPaths(m.Directory, m.BindTo); err != nil {
+				return nodePatchIssue{Reason: "ForbiddenPath", Message: err.Error()}
+			}
+
+			cleanBind := path.Clean(m.BindTo)
+			if other, exists := byBind[cleanBind]; exists && !sameMountSpec(other, m) {
+				return nodePatchIssue{
+					Reason:  reasonConflict,
+					Message: fmt.Sprintf("mount bindTo %q conflicts with mount %q", cleanBind, other.Name),
+				}
+			}
+
+			byBind[cleanBind] = m
+		}
+	}
+
+	if spec.Network != nil {
+		byVLAN := make(map[vlanKey]string)
+
+		for _, iface := range spec.Network.Interfaces {
+			if err := validateExtensionNetInterface(groupNetworkInterface(iface), nil, clusterInputs{}); err != nil {
+				return nodePatchIssue{Reason: "InvalidNetwork", Message: err.Error()}
+			}
+
+			vk := vlanKey{link: iface.VLAN.Link, id: iface.VLAN.ID}
+			if otherName, taken := byVLAN[vk]; taken && otherName != iface.Name {
+				return nodePatchIssue{
+					Reason:  reasonConflict,
+					Message: fmt.Sprintf("VLAN %s.%d conflicts with interface %q", vk.link, vk.id, otherName),
+				}
+			}
+
+			byVLAN[vk] = iface.Name
+		}
+	}
+
+	return nodePatchIssue{}
+}
+
+// buildPatchConditions settles both conditions; a refused issue with a reason means the
+// request as a whole is not accepted.
 func buildPatchConditions(
 	gen int64,
-	notDeliverable bool,
+	refused nodePatchIssue,
 	missingTargetNode string,
 	summary patchFleetSummary,
 	matchedCount int,
@@ -869,10 +965,10 @@ func buildPatchConditions(
 		Reason:             reasonAccepted,
 		Message:            "the patch request is accepted",
 	}
-	if notDeliverable {
+	if refused.Reason != "" {
 		accepted.Status = metav1.ConditionFalse
-		accepted.Reason = reasonNotDeliverable
-		accepted.Message = "none of the selected NodeGroups supports the requested patch sections"
+		accepted.Reason = refused.Reason
+		accepted.Message = refused.Message
 	} else if summary.conflictCount > 0 && summary.applied == 0 && summary.pending == 0 {
 		accepted.Status = metav1.ConditionFalse
 		accepted.Reason = reasonConflict

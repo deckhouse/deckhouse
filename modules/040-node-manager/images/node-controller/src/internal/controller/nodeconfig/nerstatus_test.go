@@ -26,8 +26,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -326,6 +328,362 @@ func TestARequestNamingGroupsOfTheOtherTypeSaysSo(t *testing.T) {
 		require.Equal(t, metav1.ConditionTrue, accepted.Status)
 		require.NotContains(t, accepted.Message, "NodeGroup(s)")
 	})
+}
+
+// A module requests its extension with an empty selector on every cluster. Where no group
+// installs that kind there is nothing to do and nothing to fix, so the request is Ready.
+func TestARequestNamingNoGroupIsReadyWhereNoGroupInstallsItsKind(t *testing.T) {
+	for _, tc := range []struct {
+		kind  deckhousev1alpha1.ExtensionKind
+		group *v1.NodeGroup
+	}{
+		{kind: deckhousev1alpha1.ExtensionKindSystemExtension, group: mutableGroup("worker", v1.SystemTypeLegacyMutable)},
+		{kind: deckhousev1alpha1.ExtensionKindPackage, group: immutableGroup("worker")},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			node := nodeInGroup("worker-0", "worker")
+			cl := nerStatusCluster(t, kindedRequest("iscsid", drbdDigest, tc.kind), tc.group, &node)
+
+			require.NoError(t, nerStatusReconciler(cl).reconcileNERStatuses(t.Context(), logr.Discard(), newPass()))
+
+			status := nerStatusOf(t, cl, "iscsid")
+			require.Equal(t, phaseReady, status.Phase)
+			require.Equal(t, metav1.ConditionTrue, acceptedOf(t, status).Status)
+			require.Equal(t, metav1.ConditionTrue, readyOf(t, status).Status)
+			require.Equal(t, reasonNoNodesSelected, readyOf(t, status).Reason)
+			require.Equal(t, "the request selects no node: no NodeGroup in the cluster installs this kind of extension", readyOf(t, status).Message)
+			require.Empty(t, status.MatchedNodeGroups)
+			require.Zero(t, status.MatchedNodes)
+		})
+	}
+}
+
+// NodeGroupExtensionRequest follows the same rule: "*" with nowhere to go is Ready, a named
+// group that supports nothing of the request is refused.
+func TestNGERStatusWhereNoGroupSupportsTheRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		nodeGroups []string
+		phase      string
+		accepted   string
+		ready      string
+	}{
+		{name: "all groups", nodeGroups: []string{"*"}, phase: phaseReady, accepted: reasonAccepted, ready: reasonNoNodesSelected},
+		{name: "a named group", nodeGroups: []string{"worker"}, phase: phaseDegraded, accepted: reasonNotDeliverable, ready: reasonNotAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nger := &deckhousev1alpha1.NodeGroupExtensionRequest{
+				ObjectMeta: metav1.ObjectMeta{Name: "iscsid", UID: "iscsid-uid"},
+				Spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+					NodeGroups: tc.nodeGroups,
+					Extensions: []deckhousev1alpha1.NodeExtension{
+						{Name: "iscsid", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
+					},
+				},
+			}
+			node := nodeInGroup("worker-0", "worker")
+			cl := fake.NewClientBuilder().
+				WithScheme(nsprStatusScheme(t)).
+				WithObjects(nger, mutableGroup("worker", v1.SystemTypeLegacyMutable), &node).
+				WithStatusSubresource(&deckhousev1alpha1.NodeGroupExtensionRequest{}).
+				Build()
+
+			stored := &deckhousev1alpha1.NodeGroupExtensionRequest{}
+			require.NoError(t, cl.Get(t.Context(), types.NamespacedName{Name: nger.Name}, stored))
+			require.NoError(t, nerStatusReconciler(cl).updateNGERStatus(t.Context(), stored, nil, []string{"worker"},
+				[]corev1.Node{node}, fleet{}, nil))
+
+			require.NoError(t, cl.Get(t.Context(), types.NamespacedName{Name: nger.Name}, stored))
+			require.Equal(t, tc.phase, stored.Status.Phase)
+			require.Equal(t, tc.accepted, meta.FindStatusCondition(stored.Status.Conditions, acceptedConditionType).Reason)
+			require.Equal(t, tc.ready, meta.FindStatusCondition(stored.Status.Conditions, readyConditionType).Reason)
+			require.Zero(t, stored.Status.MatchedNodes)
+		})
+	}
+}
+
+// With no group to take the request, an extension no node would install is still refused.
+func TestNGERStatusRefusesAnInvalidExtensionWithoutGroups(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		ext       deckhousev1alpha1.NodeExtension
+		immutable []string
+		mutable   []string
+		reason    string
+	}{
+		{
+			name:    "reserved name",
+			ext:     deckhousev1alpha1.NodeExtension{Name: "kubelet", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
+			mutable: []string{"worker"},
+			reason:  reasonReservedName,
+		},
+		{
+			name: "registry package with kernel modules",
+			ext: deckhousev1alpha1.NodeExtension{Name: "drbd", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage,
+				KernelModules: []deckhousev1alpha1.KernelModule{{Name: "drbd"}}},
+			immutable: []string{"engine"},
+			reason:    reasonNotDeliverable,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nger := &deckhousev1alpha1.NodeGroupExtensionRequest{
+				ObjectMeta: metav1.ObjectMeta{Name: "request", UID: "request-uid"},
+				Spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+					NodeGroups: []string{"*"},
+					Extensions: []deckhousev1alpha1.NodeExtension{tc.ext},
+				},
+			}
+			cl := fake.NewClientBuilder().
+				WithScheme(nsprStatusScheme(t)).
+				WithObjects(nger).
+				WithStatusSubresource(&deckhousev1alpha1.NodeGroupExtensionRequest{}).
+				Build()
+			stored := &deckhousev1alpha1.NodeGroupExtensionRequest{}
+			require.NoError(t, cl.Get(t.Context(), types.NamespacedName{Name: nger.Name}, stored))
+			require.NoError(t, nerStatusReconciler(cl).updateNGERStatus(t.Context(), stored, tc.immutable, tc.mutable, nil, fleet{}, nil))
+
+			require.NoError(t, cl.Get(t.Context(), types.NamespacedName{Name: nger.Name}, stored))
+			require.Equal(t, phaseDegraded, stored.Status.Phase)
+			require.Equal(t, tc.reason, meta.FindStatusCondition(stored.Status.Conditions, acceptedConditionType).Reason)
+		})
+	}
+}
+
+func ngerStatusCluster(t *testing.T, spec deckhousev1alpha1.NodeGroupExtensionRequestSpec, objects ...client.Object) *Reconciler {
+	t.Helper()
+
+	scheme := nsprStatusScheme(t)
+	require.NoError(t, discoveryv1.AddToScheme(scheme))
+
+	cl := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(append(objects, &deckhousev1alpha1.NodeGroupExtensionRequest{
+			ObjectMeta: metav1.ObjectMeta{Name: "request", UID: "request-uid"},
+			Spec:       spec,
+		}, apiServerEndpointSlice("10.0.0.1"), imagesConfigMap())...).
+		WithStatusSubresource(&deckhousev1alpha1.NodeGroupExtensionRequest{}).
+		Build()
+
+	return nerStatusReconciler(cl)
+}
+
+func reconcileNGERStatus(t *testing.T, r *Reconciler) deckhousev1alpha1.NodeGroupExtensionRequestStatus {
+	t.Helper()
+
+	p := newPass()
+	p.derivedVersion = &versionResult{version: testenv.TestKubernetesVersion}
+	require.NoError(t, r.reconcilePatchStatuses(t.Context(), logr.Discard(), p))
+
+	stored := &deckhousev1alpha1.NodeGroupExtensionRequest{}
+	require.NoError(t, r.Client.Get(t.Context(), types.NamespacedName{Name: "request"}, stored))
+
+	return stored.Status
+}
+
+func assertZeroTargetNGERStatus(t *testing.T, status deckhousev1alpha1.NodeGroupExtensionRequestStatus,
+	wantStatus metav1.ConditionStatus, acceptedReason, readyReason, phase string,
+) {
+	t.Helper()
+
+	accepted := meta.FindStatusCondition(status.Conditions, acceptedConditionType)
+	require.NotNil(t, accepted, "no Accepted condition")
+	assert.Equal(t, wantStatus, accepted.Status, "Accepted status")
+	assert.Equal(t, acceptedReason, accepted.Reason, "Accepted reason")
+
+	ready := meta.FindStatusCondition(status.Conditions, readyConditionType)
+	require.NotNil(t, ready, "no Ready condition")
+	assert.Equal(t, wantStatus, ready.Status, "Ready status")
+	assert.Equal(t, readyReason, ready.Reason, "Ready reason")
+	assert.Equal(t, phase, status.Phase)
+	assert.Zero(t, status.MatchedNodes)
+}
+
+func TestNGERStatusStaysRejectedWhenAnEmptyCompatibleGroupAppears(t *testing.T) {
+	worker := nodeInGroup("worker-0", "worker")
+	r := ngerStatusCluster(t, deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+		NodeGroups: []string{"*"},
+		Extensions: []deckhousev1alpha1.NodeExtension{
+			{Name: "kubelet", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
+		},
+	}, mutableGroup("worker", v1.SystemTypeGenericOS), &worker)
+
+	before := reconcileNGERStatus(t, r)
+	require.Empty(t, before.MatchedNodeGroups)
+	assertZeroTargetNGERStatus(t, before, metav1.ConditionFalse, reasonReservedName, reasonNotAccepted, phaseDegraded)
+
+	require.NoError(t, r.Client.Create(t.Context(), immutableGroup("engine")))
+
+	after := reconcileNGERStatus(t, r)
+	require.Equal(t, []string{"engine"}, after.MatchedNodeGroups)
+	assertZeroTargetNGERStatus(t, after, metav1.ConditionFalse, reasonReservedName, reasonNotAccepted, phaseDegraded)
+}
+
+func TestNGERStatusRejectsIntrinsicErrorsWithoutCompatibleGroups(t *testing.T) {
+	sysctls := make(map[string]string, 61)
+	for i := range 61 { // One more key than the merged sysctl limit.
+		sysctls[fmt.Sprintf("net.ipv4.conf.eth%d.arp_ignore", i)] = "1"
+	}
+
+	for _, tc := range []struct {
+		name   string
+		spec   deckhousev1alpha1.NodeGroupExtensionRequestSpec
+		reason string
+	}{
+		{
+			name: "forbidden sysctl",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				Kernel: &deckhousev1alpha1.ExtensionKernel{Sysctl: map[string]string{"kernel.panic": "99"}},
+			},
+			reason: "ForbiddenSysctl",
+		},
+		{
+			name: "forbidden mount",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				Storage: &deckhousev1alpha1.ExtensionStorage{Mounts: []deckhousev1alpha1.ExtensionMountSpec{
+					{Name: "data", Directory: "/var/data", BindTo: "/etc"},
+				}},
+			},
+			reason: "ForbiddenPath",
+		},
+		{
+			name: "IPv6 route gateway",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				Network: &deckhousev1alpha1.GroupExtensionNetwork{Interfaces: []deckhousev1alpha1.GroupExtensionNetworkInterface{{
+					Name: "vlan200",
+					Type: "VLAN",
+					VLAN: deckhousev1alpha1.ExtensionVLAN{Link: "eth0", ID: 200},
+					Routes: []deckhousev1alpha1.ExtensionRoute{
+						{Gateway: "2001:db8::1", Networks: []string{"192.0.2.0/24"}},
+					},
+				}}},
+			},
+			reason: "InvalidNetwork",
+		},
+		{
+			name: "two interfaces with the same VLAN link and ID",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				Network: &deckhousev1alpha1.GroupExtensionNetwork{Interfaces: []deckhousev1alpha1.GroupExtensionNetworkInterface{
+					{Name: "vlan1", Type: "VLAN", VLAN: deckhousev1alpha1.ExtensionVLAN{Link: "eth0", ID: 200}},
+					{Name: "vlan2", Type: "VLAN", VLAN: deckhousev1alpha1.ExtensionVLAN{Link: "eth0", ID: 200}},
+				}},
+			},
+			reason: reasonConflict,
+		},
+		{
+			name: "two directories bound to the same target",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				Storage: &deckhousev1alpha1.ExtensionStorage{Mounts: []deckhousev1alpha1.ExtensionMountSpec{
+					{Name: "first", Directory: "/var/data1", BindTo: "/etc/app"},
+					{Name: "second", Directory: "/var/data2", BindTo: "/etc/app"},
+				}},
+			},
+			reason: reasonConflict,
+		},
+		{
+			name: "sysctl capacity exceeded",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				Kernel: &deckhousev1alpha1.ExtensionKernel{Sysctl: sysctls},
+			},
+			reason: "CapacityExceeded",
+		},
+		{
+			name: "same digest under two extension names",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				Extensions: []deckhousev1alpha1.NodeExtension{
+					{Name: "iscsid", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
+					{Name: "drbd", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
+				},
+			},
+			reason: reasonConflict,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.spec.NodeGroups = []string{"*"}
+			worker := nodeInGroup("worker-0", "worker")
+			r := ngerStatusCluster(t, tc.spec, mutableGroup("worker", v1.SystemTypeGenericOS), &worker)
+
+			status := reconcileNGERStatus(t, r)
+			require.Empty(t, status.MatchedNodeGroups)
+			assertZeroTargetNGERStatus(t, status, metav1.ConditionFalse, tc.reason, reasonNotAccepted, phaseDegraded)
+		})
+	}
+}
+
+func TestNGERStatusAcceptsValidRequestsWithoutTargets(t *testing.T) {
+	engine := nodeInGroup("engine-0", "engine")
+	worker := nodeInGroup("worker-0", "worker")
+
+	for _, tc := range []struct {
+		name    string
+		spec    deckhousev1alpha1.NodeGroupExtensionRequestSpec
+		objects []client.Object
+	}{
+		{
+			name: "wildcard system extension on empty cluster",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				NodeGroups: []string{"*"},
+				Extensions: []deckhousev1alpha1.NodeExtension{
+					{Name: "drbd", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
+				},
+			},
+		},
+		{
+			name: "nonexistent named group",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				NodeGroups: []string{"absent"},
+				Extensions: []deckhousev1alpha1.NodeExtension{
+					{Name: "drbd", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindSystemExtension},
+				},
+			},
+			objects: []client.Object{immutableGroup("engine"), &engine},
+		},
+		{
+			name: "wildcard package on Engine-only cluster",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				NodeGroups: []string{"*"},
+				Extensions: []deckhousev1alpha1.NodeExtension{
+					{Name: "sds-utils", Digest: drbdDigest, Kind: deckhousev1alpha1.ExtensionKindPackage},
+				},
+			},
+			objects: []client.Object{immutableGroup("engine"), &engine},
+		},
+		{
+			name: "wildcard sysctl on GenericOS-only cluster",
+			spec: deckhousev1alpha1.NodeGroupExtensionRequestSpec{
+				NodeGroups: []string{"*"},
+				Kernel:     &deckhousev1alpha1.ExtensionKernel{Sysctl: map[string]string{"vm.swappiness": "10"}},
+			},
+			objects: []client.Object{mutableGroup("worker", v1.SystemTypeGenericOS), &worker},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := ngerStatusCluster(t, tc.spec, tc.objects...)
+			status := reconcileNGERStatus(t, r)
+			require.Empty(t, status.MatchedNodeGroups)
+			assertZeroTargetNGERStatus(t, status, metav1.ConditionTrue, reasonAccepted, reasonNoNodesSelected, phaseReady)
+		})
+	}
+}
+
+// A request that had nowhere to go starts counting nodes once a suitable group appears.
+func TestANERWithNowhereToGoPicksUpANewGroup(t *testing.T) {
+	worker := nodeInGroup("worker-0", "worker")
+	cl := nerStatusCluster(t, kindedRequest("iscsid", drbdDigest, deckhousev1alpha1.ExtensionKindSystemExtension),
+		mutableGroup("worker", v1.SystemTypeLegacyMutable), &worker)
+	r := nerStatusReconciler(cl)
+	require.NoError(t, r.reconcileNERStatuses(t.Context(), logr.Discard(), newPass()))
+	require.Equal(t, phaseReady, nerStatusOf(t, cl, "iscsid").Phase)
+
+	require.NoError(t, cl.Create(t.Context(), immutableGroup("engine")))
+
+	engine := nodeInGroup("engine-0", "engine")
+	require.NoError(t, cl.Create(t.Context(), &engine))
+	require.NoError(t, r.reconcileNERStatuses(t.Context(), logr.Discard(), newPass()))
+
+	status := nerStatusOf(t, cl, "iscsid")
+	require.Equal(t, phasePending, status.Phase)
+	require.Equal(t, []string{"engine"}, status.MatchedNodeGroups)
+	require.Equal(t, int32(1), status.PendingNodes)
 }
 
 // Kernel modules load from a system extension only: a registry package that asks for
