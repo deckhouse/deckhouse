@@ -47,12 +47,6 @@ spec:
           type: object
 `
 
-var crdGVR = schema.GroupVersionResource{
-	Group:    "apiextensions.k8s.io",
-	Version:  "v1",
-	Resource: "customresourcedefinitions",
-}
-
 func TestEnsureModuleConfigCRD(t *testing.T) {
 	ctx := t.Context()
 

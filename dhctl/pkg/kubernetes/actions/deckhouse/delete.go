@@ -47,6 +47,12 @@ const (
 	nodeControllerDeploymentName      = "node-controller"
 )
 
+var crdGVR = schema.GroupVersionResource{
+	Group:    "apiextensions.k8s.io",
+	Version:  "v1",
+	Resource: "customresourcedefinitions",
+}
+
 func isCAPIClusterUnsupportedErr(err error) bool {
 	if err == nil {
 		return false
@@ -196,6 +202,77 @@ func DeletePDBs(ctx context.Context, kubeCl *client.KubernetesClient) error {
 	})
 }
 
+func servedVersionGVRs(ctx context.Context, kubeCl *client.KubernetesClient, gvr schema.GroupVersionResource) ([]schema.GroupVersionResource, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	crd, err := kubeCl.Dynamic().Resource(crdGVR).Get(ctx, gvr.GroupResource().String(), metav1.GetOptions{})
+	if errors.IsNotFound(err) {
+		return []schema.GroupVersionResource{gvr}, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("get CRD %s: %w", gvr.GroupResource(), err)
+	}
+
+	return servedGVRsFromCRD(crd, gvr)
+}
+
+func servedGVRsFromCRD(crd *unstructured.Unstructured, gvr schema.GroupVersionResource) ([]schema.GroupVersionResource, error) {
+	versions, _, err := unstructured.NestedSlice(crd.Object, "spec", "versions")
+	if err != nil {
+		return nil, fmt.Errorf("read versions of CRD %s: %w", gvr.GroupResource(), err)
+	}
+
+	var stored, other []schema.GroupVersionResource
+
+	for _, v := range versions {
+		version, _ := v.(map[string]any)
+
+		name, _ := version["name"].(string)
+		if name == "" || version["served"] != true {
+			continue
+		}
+
+		if version["storage"] == true {
+			stored = append(stored, gvr.GroupResource().WithVersion(name))
+		} else {
+			other = append(other, gvr.GroupResource().WithVersion(name))
+		}
+	}
+
+	if len(stored)+len(other) == 0 {
+		return nil, fmt.Errorf("CRD %s has no served versions", gvr.GroupResource())
+	}
+
+	return append(stored, other...), nil
+}
+
+// Without the module's conversion webhook during destroy, objects are readable only
+// in the version they were written in: the storage version, or the previous one
+// if the module has not rewritten them yet.
+func listInReadableVersion(ctx context.Context, kubeCl *client.KubernetesClient, gvr schema.GroupVersionResource) (*unstructured.UnstructuredList, schema.GroupVersionResource, error) {
+	served, err := servedVersionGVRs(ctx, kubeCl, gvr)
+	if err != nil {
+		return nil, gvr, err
+	}
+
+	var firstErr error
+
+	for _, version := range served {
+		list, err := ListD8StorageResources(ctx, kubeCl, version)
+		if err == nil {
+			return list, version, nil
+		}
+
+		if firstErr == nil {
+			firstErr, gvr = err, version
+		}
+	}
+
+	return nil, gvr, firstErr
+}
+
 func ListD8StorageResources(ctx context.Context, kubeCl *client.KubernetesClient, cr schema.GroupVersionResource) (*unstructured.UnstructuredList, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -278,7 +355,7 @@ func deleteD8ALBResource(ctx context.Context, kubeCl *client.KubernetesClient, g
 func DeleteAllD8StorageResources(ctx context.Context, kubeCl *client.KubernetesClient) error {
 	return retry.NewLoop("Delete Deckhouse Storage CRs", 45, 5*time.Second).WithShowError(false).RunContext(ctx, func() error {
 		for _, cr := range v1alpha1.D8StoragesGVRs() {
-			storageCRs, err := ListD8StorageResources(ctx, kubeCl, cr)
+			storageCRs, cr, err := listInReadableVersion(ctx, kubeCl, cr)
 			if err != nil {
 				if errors.IsNotFound(err) {
 					dhlog.FromContext(ctx).InfoContext(ctx, fmt.Sprintf("Resources kind of %s not found, skipping...", cr))

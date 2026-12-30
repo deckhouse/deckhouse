@@ -16,6 +16,7 @@ package deckhouse
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -415,4 +416,144 @@ func TestDeleteAllD8ALBResources(t *testing.T) {
 		require.Error(t, err)
 		require.True(t, apierrors.IsForbidden(err))
 	})
+}
+
+func TestDeleteAllD8StorageResourcesUsesStorageVersion(t *testing.T) {
+	const (
+		stored  = "v1alpha2"
+		group   = "storage.deckhouse.io"
+		objName = "class"
+	)
+
+	version := func(name string, served, storage bool) any {
+		return map[string]any{"name": name, "served": served, "storage": storage}
+	}
+
+	tests := []struct {
+		name          string
+		versions      []any
+		objectVersion string
+	}{
+		{"only v1alpha2 is left", []any{version(stored, true, true)}, stored},
+		{"stored in v1alpha2", []any{version("v1alpha1", true, false), version(stored, true, true)}, stored},
+		{"stored in v1alpha1", []any{version("v1alpha1", true, true), version(stored, true, false)}, "v1alpha1"},
+		{"no CRD", nil, "v1alpha1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			gvr := v1alpha1.HitachiStorageClassGVR
+			gvr.Version = tt.objectVersion
+
+			lists := map[schema.GroupVersionResource]string{gvr: "HitachiStorageClassList"}
+			for kind, listGVR := range v1alpha1.D8StoragesListsGVRs() {
+				lists[listGVR] = kind
+			}
+
+			kubeCl := client.NewFakeKubernetesClientWithListGVR(lists)
+
+			if tt.versions != nil {
+				_, err := kubeCl.Dynamic().Resource(crdGVR).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+					"apiVersion": "apiextensions.k8s.io/v1",
+					"kind":       "CustomResourceDefinition",
+					"metadata":   map[string]any{"name": gvr.Resource + "." + group},
+					"spec":       map[string]any{"versions": tt.versions},
+				}}, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+
+			_, err := kubeCl.Dynamic().Resource(gvr).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": group + "/" + tt.objectVersion,
+				"kind":       "HitachiStorageClass",
+				"metadata":   map[string]any{"name": objName},
+			}}, metav1.CreateOptions{})
+			require.NoError(t, err)
+
+			require.NoError(t, DeleteAllD8StorageResources(ctx, kubeCl))
+
+			_, err = kubeCl.Dynamic().Resource(gvr).Get(ctx, objName, metav1.GetOptions{})
+			require.True(t, apierrors.IsNotFound(err), "the class is still there: %v", err)
+		})
+	}
+}
+
+func TestDeleteAllD8StorageResourcesWithoutConversionWebhook(t *testing.T) {
+	ctx := t.Context()
+	old := v1alpha1.CephStorageClassGVR
+	current := old.GroupResource().WithVersion("v1alpha2")
+
+	lists := map[schema.GroupVersionResource]string{current: "CephStorageClassList"}
+	for kind, listGVR := range v1alpha1.D8StoragesListsGVRs() {
+		lists[listGVR] = kind
+	}
+
+	kubeCl := client.NewFakeKubernetesClientWithListGVR(lists)
+
+	// The CRD already stores v1alpha2, but the object was written in v1alpha1.
+	_, err := kubeCl.Dynamic().Resource(crdGVR).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apiextensions.k8s.io/v1",
+		"kind":       "CustomResourceDefinition",
+		"metadata":   map[string]any{"name": old.GroupResource().String()},
+		"spec": map[string]any{"versions": []any{
+			map[string]any{"name": "v1alpha1", "served": true, "storage": false},
+			map[string]any{"name": "v1alpha2", "served": true, "storage": true},
+		}},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	_, err = kubeCl.Dynamic().Resource(old).Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "storage.deckhouse.io/v1alpha1",
+		"kind":       "CephStorageClass",
+		"metadata":   map[string]any{"name": "class"},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	unreadable := 0
+
+	kubeCl.Dynamic().(*dynamicfake.FakeDynamicClient).PrependReactor("list", old.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.GetResource().Version != current.Version {
+			return false, nil, nil
+		}
+
+		unreadable++
+
+		return true, nil, apierrors.NewInternalError(errors.New("conversion webhook failed"))
+	})
+
+	require.NoError(t, DeleteAllD8StorageResources(ctx, kubeCl))
+	require.Equal(t, 1, unreadable)
+
+	_, err = kubeCl.Dynamic().Resource(old).Get(ctx, "class", metav1.GetOptions{})
+	require.True(t, apierrors.IsNotFound(err), "the class is still there: %v", err)
+}
+
+func TestListInReadableVersionReportsStorageVersionError(t *testing.T) {
+	gvr := v1alpha1.CephStorageClassGVR
+	kubeCl := client.NewFakeKubernetesClientWithListGVR(map[schema.GroupVersionResource]string{
+		gvr: "CephStorageClassList",
+		gvr.GroupResource().WithVersion("v1alpha2"): "CephStorageClassList",
+	})
+
+	var tried []string
+
+	kubeCl.Dynamic().(*dynamicfake.FakeDynamicClient).PrependReactor("list", gvr.Resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
+		version := action.GetResource().Version
+		tried = append(tried, version)
+
+		return true, nil, apierrors.NewInternalError(errors.New("conversion to " + version))
+	})
+	_, err := kubeCl.Dynamic().Resource(crdGVR).Create(t.Context(), &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "apiextensions.k8s.io/v1",
+		"kind":       "CustomResourceDefinition",
+		"metadata":   map[string]any{"name": gvr.GroupResource().String()},
+		"spec": map[string]any{"versions": []any{
+			map[string]any{"name": "v1alpha1", "served": true, "storage": false},
+			map[string]any{"name": "v1alpha2", "served": true, "storage": true},
+		}},
+	}}, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	_, version, err := listInReadableVersion(t.Context(), kubeCl, gvr)
+	require.ErrorContains(t, err, "conversion to v1alpha2")
+	require.Equal(t, "v1alpha2", version.Version)
+	require.Equal(t, []string{"v1alpha2", "v1alpha1"}, tried)
 }
