@@ -1156,7 +1156,7 @@ d8 system edit cluster-configuration
 1. Удалите секрет `registry-bashible-config`. Во время удаления containerd v1 переключится на старый формат конфигурации containerd:
 
    ```bash
-   d8 k -n d8-system delete secret registry-bashible-config
+   d8 k --as=system:sudouser -n d8-system delete secret registry-bashible-config
    ```
 
 1. После удаления дождитесь завершения переключения. Для отслеживания используйте [инструкцию](#просмотр-статуса-переключения-режима-хранилища-образов-реализации-v1). Пример вывода:

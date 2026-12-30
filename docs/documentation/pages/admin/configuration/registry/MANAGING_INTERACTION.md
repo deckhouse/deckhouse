@@ -1148,7 +1148,7 @@ If you need to add configurations for an additional image repository, refer to t
 1. Delete the `registry-bashible-config` secret. This will trigger containerd v1 to switch back to the legacy registry format:
 
    ```bash
-   d8 k -n d8-system delete secret registry-bashible-config
+   d8 k --as=system:sudouser -n d8-system delete secret registry-bashible-config
    ```
 
 1. After deletion, wait for the switch to complete. Use the [instruction](#checking-the-registry-mode-switch-status-in-the-v1-implementation) to track the progress. Example output:
