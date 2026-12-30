@@ -152,6 +152,11 @@ groups:
     description:
       en: ICMP for node-to-node connectivity monitoring
       ru: ICMP для мониторинга связности между узлами
+  - ports: "3300"
+    protocol: TCP
+    description:
+      en: "Ceph monitors of the `sds-elastic` module"
+      ru: "Мониторы Ceph модуля `sds-elastic`"
   - ports: "4202"
     protocol: TCP
     description:
@@ -487,6 +492,11 @@ groups:
     description:
       en: "`registry-agent` on 127.0.0.1, through which the container runtime and Deckhouse pull images. The port carries no traffic between nodes and needs no firewall rule; it is listed because the agent runs on the host network and occupies this port on every node"
       ru: "Агент `registry-agent` на 127.0.0.1, через который образы загружают container runtime и Deckhouse. Трафик между узлами через этот порт не идёт, правило firewall для него не нужно; порт указан, потому что агент работает в сетевом пространстве имён узла и занимает этот порт на каждом узле"
+  - ports: "6800&#8209;6999"
+    protocol: TCP
+    description:
+      en: "Ceph daemons of the `sds-elastic` module: OSD, MGR and MDS. Each daemon takes the first free ports of the range"
+      ru: "Демоны Ceph модуля `sds-elastic`: OSD, MGR и MDS. Каждый демон занимает первые свободные порты диапазона"
   - ports: "7000&#8209;7999"
     protocol: TCP
     description:
@@ -519,6 +529,16 @@ groups:
     description:
       en: "Gossip network of the `fencing-agent` components of the `node-manager` module (memberlist protocol). Open between the InternalIP addresses of all cluster nodes once fencing is enabled on at least one node group. If the second network of fencing (SystemNetwork) is set, also open UDP between the addresses of this network"
       ru: "Gossip-сеть компонентов `fencing-agent` модуля `node-manager` (протокол memberlist). Должен быть открыт между InternalIP-адресами всех узлов кластера, если fencing включён хотя бы на одной группе узлов. Если задана вторая сеть fencing (SystemNetwork), откройте также UDP между адресами этой сети"
+  - ports: "9283"
+    protocol: TCP
+    description:
+      en: "Ceph cluster metrics of the `sds-elastic` module"
+      ru: "Метрики кластера Ceph модуля `sds-elastic`"
+  - ports: "9926"
+    protocol: TCP
+    description:
+      en: "Metrics of the Ceph daemons of the `sds-elastic` module (`ceph-exporter`)"
+      ru: "Метрики демонов Ceph модуля `sds-elastic` (`ceph-exporter`)"
 
 - group: VirtualizationStaticPorts
   description:
