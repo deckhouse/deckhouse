@@ -159,10 +159,11 @@ Summary:
       Get the actual digests of the sidecar images:
 
       ```bash
-      DECKHOUSE_VERSION=$(d8 k -n d8-system get deploy deckhouse -ojson | jq -r '.spec.template.spec.containers[] | select(.name == "deckhouse") | .image' | awk -F':' '{print $1}')
-      DKP_TAG=$(d8 k -n d8-system get deploy deckhouse -ojson | jq -r '.spec.template.spec.containers[] | select(.name == "deckhouse") | .image' | awk -F':' '{print $2}')
+      DECKHOUSE_IMAGE=$(d8 k -n d8-system get deploy deckhouse -ojson | jq -r '.spec.template.spec.containers[] | select(.name == "deckhouse") | .image')
+      DECKHOUSE_VERSION="${DECKHOUSE_IMAGE%:*}"
+      DKP_TAG="${DECKHOUSE_IMAGE##*:}"
 
-      d8 k run dkp-image --image=$DECKHOUSE_VERSION/install:$DKP_TAG --command sleep -- infinity
+      d8 k run dkp-image --image="$DECKHOUSE_VERSION/install:$DKP_TAG" --command sleep -- infinity
       d8 k wait --for=condition=ready pod/dkp-image --timeout=300s
 
       DECKHOUSE_KUBE_RBAC_PROXY=$(d8 k exec dkp-image -- cat /deckhouse/candi/images_digests.json | jq -r ".common.kubeRbacProxy")
@@ -174,9 +175,9 @@ Summary:
       Apply images:
 
       ```bash
-      d8 k -n d8-system set image deployment/deckhouse \
-      kube-rbac-proxy=$DECKHOUSE_VERSION@$DECKHOUSE_KUBE_RBAC_PROXY \
-      init-downloaded-modules=$DECKHOUSE_VERSION@$DECKHOUSE_INIT
+      d8 k --as=system:sudouser -n d8-system set image deployment/deckhouse \
+      kube-rbac-proxy="$DECKHOUSE_VERSION@$DECKHOUSE_KUBE_RBAC_PROXY" \
+      init-downloaded-modules="$DECKHOUSE_VERSION@$DECKHOUSE_INIT"
       ```
 
    1. Make sure there is no image download error:
@@ -212,6 +213,31 @@ journalctl -u bashible -n 5
 
 ```shell
 d8 k get pods -A -o json | jq -r '.items[] | select(.spec.containers[] | select(.image | contains("deckhouse.io/deckhouse/<PREVIOUS_EDITION_CODE>"))) | .metadata.namespace + "\t" + .metadata.name' | sort | uniq
+```
+
+{% endcapture %}
+
+{% capture change_registry_mc_registry_managed %}
+
+```yaml
+apiVersion: deckhouse.io/v1alpha1
+kind: ModuleConfig
+metadata:
+  name: registry
+spec:
+  version: 1
+  enabled: true
+  settings:
+    mode: Managed
+    primary:
+      upstream:
+        host: <REGISTRY_HOST>
+        path: /deckhouse/<EDITION_CODE>
+        scheme: HTTPS
+<!REMOVE_FOR_CE>
+        auth:
+          license: <LICENSE_KEY>
+<!/REMOVE_FOR_CE>
 ```
 
 {% endcapture %}
@@ -565,23 +591,175 @@ What to consider before switching:
 
 ### Selecting a switching method
 
-When selecting a switching method, consider how the Deckhouse Platform container image repository is configured within the cluster.
+When selecting a switching method, consider how the Deckhouse Platform container image registry is configured in the cluster.
 
 There are two ways to work with the Deckhouse Platform container image registry:
 
-- Using the [`registry`](/modules/registry/) module — **(recommended)** — the configuration for working with the Deckhouse Platform registry is specified in the [`registry`](/modules/deckhouse/configuration.html#parameters-registry) section of the `deckhouse` module parameters (ModuleConfig `deckhouse`). This method provides a smoother transition process and automatic verification that the required images are present. If your cluster uses this method for working with the Deckhouse Platform container registry, use the section ["Switching Using the registry Module"](#switching-using-the-registry-module) to switch [editions](../../../glossary.html#edition).
+- Using the [`registry`](/modules/registry/) module (recommended): starting with Deckhouse Platform 1.78, the image registry is configured in ModuleConfig `registry` ([`mode: Managed`](/modules/registry/configuration.html#parameters-mode) and [`primary.upstream`](/modules/registry/configuration.html#parameters-primary-upstream)). In versions up to and including 1.77, the v1 implementation used the [`registry`](/modules/deckhouse/configuration.html#parameters-registry) section in ModuleConfig `deckhouse`. To switch [editions](../../../glossary.html#edition) this way, follow the [Switching using the registry module](#switching-using-the-registry-module) section.
 
-- Without using the `registry` module — the configuration for working with the Deckhouse Platform registry is set during cluster installation [in `InitConfiguration`](../../../reference/api/cr.html#initconfiguration-deckhouse-imagesrepo), and the [`registry.mode`](/modules/deckhouse/configuration. html#parameters-registry-mode) of the `deckhouse` module (ModuleConfig `deckhouse`) is set to `Unmanaged`, and the [`registry.unmanaged`](/modules/deckhouse/configuration.html#parameters-registry-unmanaged) parameter of the `deckhouse` module is not specified.
+- Without using the `registry` module: the `registry` module does not manage the image pull path. The registry settings are provided during installation in [`InitConfiguration`](../../../reference/api/cr.html#initconfiguration-deckhouse-imagesrepo) and stored in the `d8-system/deckhouse-registry` Secret. Starting with Deckhouse Platform 1.78, this matches the default `mode: Unmanaged` state (neither the RegistryConfig `registry` resource nor the `d8-system/registry-image-address` ConfigMap exists). In versions up to and including 1.77, `registry.mode` in ModuleConfig `deckhouse` is `Unmanaged` and `registry.unmanaged` is unset.
 
-  This method is the only one available for managed Kubernetes clusters where the control plane is managed by a [cloud provider](../../../glossary.html#cloud-provider) rather than Deckhouse Platform (e.g. Amazon EKS, Azure AKS, Google GKE, etc.).
+  This method is the only one available for managed Kubernetes clusters where the control plane is managed by a [cloud provider](../../../glossary.html#cloud-provider) rather than Deckhouse Platform (such as Amazon EKS, Azure AKS, or Google GKE).
 
-  If your cluster uses this method for managing the Deckhouse Platform container image repository, refer to the section ["Switching without using the registry module"](#switching-without-the-registry-module) to switch versions.
+  If your cluster uses this setup, follow the [Switching without the registry module](#switching-without-the-registry-module) section.
 
 ### Switching using the registry module
 
+This section provides separate instructions for Deckhouse Platform 1.78 and later (current implementation, configured via ModuleConfig `registry`) and for Deckhouse Platform 1.77 and earlier (v1 implementation, configured via ModuleConfig `deckhouse`).
+
+#### Deckhouse Platform 1.78 and later (ModuleConfig registry)
+
+Starting with Deckhouse Platform 1.78, the image pull path is configured in ModuleConfig `registry`. The v1 implementation that read `spec.settings.registry` in ModuleConfig `deckhouse` was removed in 1.78.
+
+{% alert level="warning" %}
+- Complete the steps in the [Pre-switch preparation](#pre-switch-preparation) section before proceeding.
+- This method does not apply to managed Kubernetes clusters (EKS, AKS, GKE).
+- If ModuleConfig `deckhouse` still contains a `spec.settings.registry` section, remove it. Starting with Deckhouse Platform 1.78, it has no effect.
+- If the cluster is in `Unmanaged` mode and runs nodes with containerd v1 (`cri.type: Containerd`), inspect `/etc/containerd/conf.d/` and move any custom registry settings to `/etc/containerd/registry.d/` before enabling `mode: Managed`. See [How do I migrate from Unmanaged mode?](/modules/registry/faq.html#how-do-i-migrate-from-unmanaged-mode). Enabling `mode: Managed` restarts containerd and kubelet one node at a time on containerd v1 nodes.
+{% endalert %}
+
+To switch to another edition, follow these steps:
+
+1. Edit or create ModuleConfig `registry` with `mode: Managed` and the target edition registry in [`primary.upstream`](/modules/registry/configuration.html#parameters-primary-upstream).
+
+   Open ModuleConfig `registry` for editing:
+
+   ```shell
+   d8 k edit moduleconfig registry
+   ```
+
+   If ModuleConfig `registry` does not exist yet, apply the manifest with `d8 k apply -f -`. Choose the example for your target edition:
+
+   {% tabs switch-registry-v2-edition %}
+   {% tab "Deckhouse Platform CE" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<EDITION_CODE>", "ce"
+         | regex_replace: "<REGISTRY_HOST>", "registry.deckhouse.io"
+         | regex_replace: "(?m)<!REMOVE_FOR_CE>.+?<!/REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+
+   {% tab "Deckhouse Platform BE" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<EDITION_CODE>", "be"
+         | regex_replace: "<REGISTRY_HOST>", "registry.deckhouse.io"
+         | regex_replace: "<!/?REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+
+   {% tab "Deckhouse Platform SE" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<EDITION_CODE>", "se"
+         | regex_replace: "<REGISTRY_HOST>", "registry.deckhouse.io"
+         | regex_replace: "<!/?REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+
+   {% tab "Deckhouse Platform SE+" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<EDITION_CODE>", "se-plus"
+         | regex_replace: "<REGISTRY_HOST>", "registry.deckhouse.io"
+         | regex_replace: "<!/?REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+
+   {% tab "Deckhouse Platform EE" %}
+      {{
+         change_registry_mc_registry_managed
+         | regex_replace: "<EDITION_CODE>", "ee"
+         | regex_replace: "<REGISTRY_HOST>", "registry.deckhouse.io"
+         | regex_replace: "<!/?REMOVE_FOR_CE>\n?", ""
+      }}
+   {% endtab %}
+   {% endtabs %}
+
+   {% alert level="info" %}
+   In an air-gapped cluster where `primary.upstream` is not set, push the target edition images into the in-cluster cache with `d8 mirror push` and update [`storage.source`](/modules/registry/configuration.html#parameters-storage-source). See [Going air-gapped](/modules/registry/examples.html#going-air-gapped) for details.
+   {% endalert %}
+
+1. Wait until the controller accepts the upstream, every node agent applies the layout, and the in-cluster image address is published.
+
+   Check the `UpstreamValid` condition on RegistryConfig `registry` (`status` must be `"True"` with `observedGeneration` matching `metadata.generation`):
+
+   ```shell
+   d8 k get registryconfig registry -o jsonpath='{.status.conditions[?(@.type=="UpstreamValid")]}' | jq
+   ```
+
+   Check that every node agent has applied the current layout (`APPLIED` matches `GEN` and `OK` is `true`):
+
+   ```shell
+   d8 k get registrynodes -o custom-columns=NODE:.metadata.name,GEN:.metadata.generation,APPLIED:.status.observedGeneration,OK:.status.reconciled,BACKENDS:.status.activeBackends
+   ```
+
+   Verify that the `registry-image-address` ConfigMap exists in the `d8-system` namespace:
+
+   ```shell
+   d8 k -n d8-system get configmap registry-image-address
+   ```
+
+1. Restart the `deckhouse` Deployment so the pod pulls the target edition image:
+
+   ```shell
+   d8 k -n d8-system rollout restart deployment/deckhouse
+   ```
+
+   On the first switch from `Unmanaged` to `Managed`, Deckhouse updates the image address to `registry.d8-system.svc:5001/system/deckhouse:<VERSION>` automatically. When the module is already in `Managed` mode, the image string does not change, so an explicit restart is required.
+
+{{ take_care_deckhuse_imagepullbackoff }}
+
+1. Verify that the edition has changed and wait for the Deckhouse Platform queues to drain.
+
+   Check the edition annotation on the `deckhouse` Deployment:
+
+   ```shell
+   d8 k -n d8-system get deployment deckhouse -o jsonpath='{.metadata.annotations.core\.deckhouse\.io/edition}{"\n"}'
+   ```
+
+   Check the Deckhouse Platform queues:
+
+   {{ wait_queue | regex_replace: "^", "   " }}
+
+1. Check for pods with image pull errors:
+
+   ```shell
+   d8 k get pods -A | awk 'NR==1 || /^d8-/' | grep -E 'ImagePullBackOff|ErrImagePull'
+   ```
+
+   For each affected external module, run the following steps with the module name:
+
+   1. Delete the module's ModuleRelease resources so Deckhouse downloads a version available in the new edition instead of restoring the previous one:
+
+      ```shell
+      d8 k delete modulerelease -l module=<MODULE_NAME>
+      ```
+
+   1. **On all [master nodes](../../../glossary.html#master-node)**, remove the downloaded module files:
+
+      ```shell
+      rm -rf /var/lib/deckhouse/downloaded/<MODULE_NAME>/
+      ```
+
+   1. Restart Deckhouse:
+
+      ```shell
+      d8 k -n d8-system rollout restart deployment/deckhouse
+      ```
+
+1. Check for pods still referencing the previous edition registry:
+
+   {{ check_old_pods | regex_replace: "^", "   " }}
+
+#### Deckhouse Platform 1.77 and earlier (v1 implementation)
+
+This procedure applies only to clusters on Deckhouse Platform 1.77 and earlier that run the v1 implementation of the `registry` module.
+
 {% alert level="warning" %}
 - Before proceeding, complete the preparatory steps described in the [Pre-switch preparation](#pre-switch-preparation) section.
-- This switching method must be performed only in `Unmanaged` mode. Make sure that the cluster uses the `registry` module. ModuleConfig `deckhouse` must contain the registry parameters of the previous Deckhouse Platform edition in `Unmanaged` mode. If this is not the case, use the ["Switching without the registry module"](#switching-without-the-registry-module) section: Deckhouse Platform 1.78 and later no longer contain the v1 implementation of the `registry` module, so a cluster cannot be moved to it.
+- This switching method must be performed only in `Unmanaged` mode. Make sure that the cluster uses the v1 implementation of the `registry` module. ModuleConfig `deckhouse` must contain the registry parameters of the previous Deckhouse Platform edition in `Unmanaged` mode. If this is not the case, use the [Switching without the registry module](#switching-without-the-registry-module) section.
 - This method is not applicable for managed Kubernetes (EKS, AKS, GKE).
 {% endalert %}
 
@@ -681,12 +859,25 @@ There are two ways to work with the Deckhouse Platform container image registry:
    d8 k get pods -A | awk 'NR==1 || /^d8-/' | grep -E 'ImagePullBackOff|ErrImagePull'
    ```
 
-   For each problematic module, run the following commands **on all [master nodes](../../../glossary.html#master-node)**, specifying the module name:
+   For each affected external module, perform the following steps, specifying the module name:
 
-   ```shell
-   rm -rf /var/lib/deckhouse/downloaded/<MODULE_NAME>/
-   d8 k rollout restart deploy -n d8-system deckhouse
-   ```
+   1. Delete the module's ModuleRelease resources so Deckhouse downloads a version available in the new edition after restart instead of restoring the previous edition's version:
+
+      ```shell
+      d8 k delete modulerelease -l module=<MODULE_NAME>
+      ```
+
+   1. **On all [master nodes](../../../glossary.html#master-node)**, remove the downloaded module files:
+
+      ```shell
+      rm -rf /var/lib/deckhouse/downloaded/<MODULE_NAME>/
+      ```
+
+   1. Restart Deckhouse:
+
+      ```shell
+      d8 k -n d8-system rollout restart deployment/deckhouse
+      ```
 
 1. Check for pods using the old registry:
 
@@ -696,7 +887,15 @@ There are two ways to work with the Deckhouse Platform container image registry:
 
 {% alert level="warning" %}
 - Before proceeding, complete the preparatory steps described in the [Pre-switch preparation](#pre-switch-preparation) section.
-- Before applying, make sure that the `registry` module is not used in the cluster. ModuleConfig `deckhouse` must not contain registry parameters. The `registry` module must be disabled. If this is not the case, perform the [migration to the deprecated registry management format (without the registry module)](../registry/managing-interaction.html#migration-to-the-deprecated-registry-management-format-without-the-registry-module).
+- Make sure that the `registry` module does not manage the image pull path:
+  - **On Deckhouse Platform 1.78 and later**, ModuleConfig `registry` must be in `Unmanaged` mode (or disabled), and the RegistryConfig `registry` resource, the `d8-system/registry-image-address` ConfigMap, and the `d8-system/registry-bashible-config` Secret must not exist. If the module is in `Managed` mode, follow [Switching using the registry module](#switching-using-the-registry-module), or switch the module to `Unmanaged` and wait until RegistryConfig `registry` is deleted.
+  - **On Deckhouse Platform 1.77 and earlier**, ModuleConfig `deckhouse` must not contain `registry` parameters, the `registry` module must be disabled, and the `registry-bashible-config` Secret must not exist in the `d8-system` namespace. Check whether the secret exists:
+
+    ```shell
+    d8 k -n d8-system get secret registry-bashible-config
+    ```
+
+    If the `registry` module is enabled or the `registry-bashible-config` Secret exists (for example, after an incomplete rollback), perform the [migration to the deprecated registry management format (without the registry module)](../registry/managing-interaction.html#migration-to-the-deprecated-registry-management-format-without-the-registry-module). While this secret exists, bashible treats the `registry` module as active and rejects containerd v1 configurations in `/etc/containerd/conf.d/`.
 {% endalert %}
 
 Choose the target edition:
@@ -818,12 +1017,25 @@ Choose the target edition:
    d8 k get pods -A | awk 'NR==1 || /^d8-/' | grep -E 'ImagePullBackOff|ErrImagePull'
    ```
 
-   For each problematic module, run the following commands **on all master nodes**, specifying the module name:
+   For each affected external module, perform the following steps, specifying the module name:
 
-   ```shell
-   rm -rf /var/lib/deckhouse/downloaded/<MODULE_NAME>/
-   d8 k rollout restart deploy -n d8-system deckhouse
-   ```
+   1. Delete the module's ModuleRelease resources so Deckhouse downloads a version available in the new edition after restart instead of restoring the previous edition's version:
+
+      ```shell
+      d8 k delete modulerelease -l module=<MODULE_NAME>
+      ```
+
+   1. **On all master nodes**, remove the downloaded module files:
+
+      ```shell
+      rm -rf /var/lib/deckhouse/downloaded/<MODULE_NAME>/
+      ```
+
+   1. Restart Deckhouse:
+
+      ```shell
+      d8 k -n d8-system rollout restart deployment/deckhouse
+      ```
 
 1. Check for pods using the old registry:
 
