@@ -1,0 +1,66 @@
+cloud-provider-vcd:
+  fixes:
+    - summary: >-
+        Backports the VCD legacy CAPCD initialization status fix so CloudEphemeral machines can transition
+        from Provisioning to Running after their Nodes become Ready.
+      impact: >-
+        Updating legacy VCD mode restarts capcd-controller-manager. New CloudEphemeral nodes can proceed
+        with CAPI machine-to-node binding and scheduling after infrastructure initialization completes.
+cni-cilium:
+  fixes:
+    - summary: Correct the English masqueradeMode reference for traffic destined for a node ExternalIP.
+deckhouse:
+  fixes:
+    - summary: >-
+        Stop repeated errors about the missing deckhouse-modules repository by disabling the ModulePackageVersion
+        controller when Module V2 is disabled.
+    - summary: >-
+        Prevent excessive CPU usage and logging when multiple ConvergeModules tasks wait for a failing
+        module to start.
+deckhouse-controller:
+  fixes:
+    - summary: >-
+        The packages.deckhouse.io/apply-now annotation now skips update windows and notification delays
+        for intermediate Application upgrades through the specified version.
+documentation:
+  fixes:
+    - summary: >-
+        The documentation builder can now fetch module documentation from registries accessible only through
+        the cluster proxy.
+      impact: >-
+        Documentation pods restart on upgrade if a cluster proxy is configured. Add any S3 and STS endpoints
+        that require direct access to ClusterConfiguration.proxy.noProxy.
+registry:
+  fixes:
+    - summary: >-
+        Fix duplicate `docker.io` mirror table in `containerd` v1 config when a `RegistryUpstream` matches
+        `docker.io` while the `registry` module does not manage nodes.
+common:
+  fixed_vulnerabilities:
+    debugContainer:
+      - CVE-2026-97044
+      - CVE-2026-97047
+descheduler:
+  fixed_vulnerabilities:
+    descheduler:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053
+vertical-pod-autoscaler:
+  fixed_vulnerabilities:
+    admissionController:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053
+    recommender:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053
+    updater:
+      - CVE-2026-97048
+      - CVE-2026-97049
+      - CVE-2026-97050
+      - CVE-2026-97053

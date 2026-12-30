@@ -588,6 +588,7 @@
     The RoleBindings that the previous release created for a binding to a custom manage role of the old scheme are removed. Once the role is recreated as a `d8:custom:*` role of the system or subsystem scope, they come back in the namespaces of the modules that already carry the new labels. For a module that still carries the old labels, create RoleBindings in its namespace to `d8:namespace:<level>` and to the module ClusterRoles that the `D8UserAuthzLegacyUseCapability` alert names, and delete them once the module carries the new labels. A RoleBinding to `d8:use:role:<level>` there gives the same rights, but it holds the next release.
     A ClusterRole outside Deckhouse can no longer be created with `rbac.deckhouse.io/aggregate-to-all-as`, and an existing one can be updated only to remove that label.
  - Token exchange through a DexProvider is deprecated. If the alert fires, move the exchange to a TokenExchangeProvider as described in the CI/CD access documentation.
+ - Updating legacy VCD mode restarts capcd-controller-manager. New CloudEphemeral nodes can proceed with CAPI machine-to-node binding and scheduling after infrastructure initialization completes.
  - Updating the static API proxy Pod can interrupt its local endpoint for approximately 12 seconds. If the interruption exceeds the remaining leader lease renewal window, kube-scheduler or kube-controller-manager may trigger a leader election.
  - Users can no longer read or modify MachineDeployments, MachineSets, Machines, machine classes and CAPI infrastructure objects directly; these APIs are controller-owned. Manage nodes through NodeGroup and StaticInstance.
  - Users of applications behind a DexAuthenticator have to sign in again once after the update; the refresh tokens issued under the old client ids are deleted, and UserAccount no longer lists them. The dex-authenticator Deployments restart. The aud claim of the ID tokens of a DexAuthenticator becomes dex-authenticator-NAME@NAMESPACE; an application that checks aud has to accept the new value.
@@ -1435,6 +1436,8 @@
     SimpleWithInternalNetwork base-infrastructure and master-node Terraform state will drift on the next converge for clusters created before this change. The `openstack_networking_subnet_v2` data source selector moves from an unconditional `name = ...` to a conditional `subnet_id = ... / name = ...` pair (the unused side stays `null`). The data source result is identical, but Terraform will show the selector change in the plan and refresh the data block. No instance recreation or network reconfiguration is expected — review the plan before applying `dhctl converge`
  - **[cloud-provider-openstack]** fix CloudEphemeral node creation in non-default availability zones via automatic Cinder-AZ discovery and new OpenStackInstanceClass.volumeTypeMap field
  - **[cloud-provider-openstack]** fix cinder-csi self-deadlock on re-auth after token expiry
+ - **[cloud-provider-vcd]** Backports the VCD legacy CAPCD initialization status fix so CloudEphemeral machines can transition from Provisioning to Running after their Nodes become Ready.
+    Updating legacy VCD mode restarts capcd-controller-manager. New CloudEphemeral nodes can proceed with CAPI machine-to-node binding and scheduling after infrastructure initialization completes.
  - **[cloud-provider-vcd]** Batch VM cache refresh on cache miss [#23172](https://github.com/deckhouse/deckhouse/pull/23172)
  - **[cloud-provider-vcd]** Detect VCDInstanceClasses using the obsolete mainNetwork field.
  - **[cloud-provider-vcd]** Fixes an intermittent "network still in use" error during cluster deletion with the WithNAT placement strategy. [#22306](https://github.com/deckhouse/deckhouse/pull/22306)
@@ -1611,6 +1614,7 @@
  - **[deckhouse-controller]** Stop the module source registry fan-out from replaying and flooding the main queue with duplicate moduleRun tasks. [#23112](https://github.com/deckhouse/deckhouse/pull/23112)
  - **[deckhouse-controller]** The DeckhouseReleaseIsBlocked alert now resolves when the affected release is suspended.
  - **[deckhouse-controller]** The `change-registry` helper works again when run in the deckhouse pod as documented, and when the `registry` module is in the `Unmanaged` mode; in the `Managed` mode it refuses and explains how to change the registry in the `registry` ModuleConfig.
+ - **[deckhouse-controller]** The packages.deckhouse.io/apply-now annotation now skips update windows and notification delays for intermediate Application upgrades through the specified version.
  - **[deckhouse-controller]** nelm now takes over fields left by the old Helm 3 engine, so stale fields get removed on module upgrade. [#21796](https://github.com/deckhouse/deckhouse/pull/21796)
  - **[deckhouse]** A DVP cluster migrated to the new provider configuration format keeps its `networkPolicy - None` instead of silently switching to `Isolated`.
  - **[deckhouse]** A module enabled through ModuleConfig gets its releases right away instead of waiting for the next ModuleSource scan.
@@ -1740,6 +1744,8 @@
  - **[docs]** The documentation of external cloud provider modules shows the provider cluster configuration (for example, `DVPClusterConfiguration`).
  - **[documentation]** Fix a memory leak in the documentation builder so memory is released between builds; add CPU/memory limits and an opt-in profiling endpoint. [#21816](https://github.com/deckhouse/deckhouse/pull/21816)
  - **[documentation]** Module documentation renders on licensed editions in the `Managed` registry mode docs-builder can read the upstream credentials.
+ - **[documentation]** The documentation builder can now fetch module documentation from registries accessible only through the cluster proxy.
+    Documentation pods restart on upgrade if a cluster proxy is configured. Add any S3 and STS endpoints that require direct access to ClusterConfiguration.proxy.noProxy.
  - **[documentation]** The documentation builder uses Hugo v0.172.3 and patched zstd and Go networking libraries.
     Documentation pods restart during the upgrade.
  - **[global-hooks]** Fixed falling back to default ingress class 'nginx'.
@@ -2085,6 +2091,7 @@
  - **[registry]** Cut the in-cluster cache's CPU load - followers replicate only when the controller asks, a full replica stays idle while the image set is unchanged, and the copy of pending updates is rate-limited. After the update each cache replica verifies its store once.
  - **[registry]** Every registry cache replica holds the images of a ModuleSource on the upstream's `modules` path where the nodes pull them, so the cache keeps serving them after a leader change while the upstream is unreachable.
  - **[registry]** Fix docker-distribution behavior in registry v2.
+ - **[registry]** Fix duplicate `docker.io` mirror table in `containerd` v1 config when a `RegistryUpstream` matches `docker.io` while the `registry` module does not manage nodes.
  - **[registry]** Fix pulling images from Docker Hub (`docker.io`) when the `registry` module is enabled without an explicit `RegistryUpstream` for `docker.io`.
     the `registry-agent` pods will be restarted on all nodes.
  - **[registry]** Fix the order in which the Unmanaged params are stored for the fallback to the Legacy mode. [#22924](https://github.com/deckhouse/deckhouse/pull/22924)
@@ -2689,6 +2696,8 @@ common:
   debugContainer:
   - CVE-2026-116591
   - CVE-2026-85280
+  - CVE-2026-97044
+  - CVE-2026-97047
 deckhouse:
   webhookHandler:
   - CVE-2026-116591
