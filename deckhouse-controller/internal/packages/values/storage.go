@@ -98,15 +98,6 @@ func (s *Storage) GrantRefs() ([]schema.GrantRef, error) {
 	return s.schemaStorage.GrantRefs()
 }
 
-// SetGrantDefaults stores the runtime-resolved grant defaults for subsequent
-// injection via the grantDefaultsTransformer in GetSettings() and calculateResultValues().
-func (s *Storage) SetGrantDefaults(defaults []GrantDefault) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.grantDefaults = defaults
-}
-
 // grantDefaultsTransformer returns a transformer that applies grant defaults
 // to empty settings fields. Caller must hold s.mu.
 func (s *Storage) grantDefaultsTransformer() transformer {
@@ -146,49 +137,38 @@ func (s *Storage) GetSettings() addonutils.Values {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	settings := s.settings
+	return s.effectiveSettings(s.settings, s.grantDefaults)
+}
+
+// effectiveSettings builds the checkpoint representation while the caller holds s.mu.
+func (s *Storage) effectiveSettings(settings addonutils.Values, defaults []GrantDefault) addonutils.Values {
 	if len(settings) == 0 {
 		settings = addonutils.Values{}
 	}
 
-	settings = s.openapiDefaultsTransformer(schema.TypeSettings).Transform(settings)
-	return s.grantDefaultsTransformer().Transform(settings)
+	openapi := s.openapiDefaultsTransformer(schema.TypeSettings)
+	settings = openapi.Transform(settings)
+	settings = (&applyGrantDefaults{defaults: defaults}).Transform(settings)
+	// A nested grant can create a parent that was missing during the first pass.
+	for _, grant := range defaults {
+		if len(grant.Path) > 1 {
+			return openapi.Transform(settings)
+		}
+	}
+	return settings
 }
 
-// ApplySettingsDefaults returns a copy of the provided values with defaults
-// from the config OpenAPI schema applied. Does not modify stored values.
-func (s *Storage) ApplySettingsDefaults(settings addonutils.Values) addonutils.Values {
+// ValidateSettings returns validated effective settings without changing storage.
+func (s *Storage) ValidateSettings(settings addonutils.Values, defaults ...GrantDefault) (addonutils.Values, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if len(settings) == 0 {
-		settings = addonutils.Values{}
-	}
-
-	settings = s.openapiDefaultsTransformer(schema.TypeSettings).Transform(settings)
-	return s.grantDefaultsTransformer().Transform(settings)
-}
-
-// ValidateSettings validates values against the config OpenAPI schema.
-// Does not modify the stored values - use ApplySettings to persist.
-func (s *Storage) ValidateSettings(settings addonutils.Values) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if len(settings) == 0 {
-		settings = addonutils.Values{}
-	}
-
-	if err := s.validateSettings(settings); err != nil {
-		return fmt.Errorf("validate config values: %w", err)
-	}
-
-	return nil
+	return s.validateSettings(settings, defaults)
 }
 
 // ApplySettings validates and saves user-defined config values.
 // After saving, recalculates the result values with all layers merged.
-func (s *Storage) ApplySettings(settings addonutils.Values) error {
+func (s *Storage) ApplySettings(settings addonutils.Values, defaults ...GrantDefault) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -196,10 +176,11 @@ func (s *Storage) ApplySettings(settings addonutils.Values) error {
 		settings = addonutils.Values{}
 	}
 
-	if err := s.validateSettings(settings); err != nil {
-		return fmt.Errorf("validate config values: %w", err)
+	if _, err := s.validateSettings(settings, defaults); err != nil {
+		return err
 	}
 
+	s.grantDefaults = defaults
 	s.settings = settings
 
 	return s.calculateResultValues()
@@ -322,24 +303,25 @@ func (s *Storage) validateValues(values addonutils.Values) error {
 	return s.schemaStorage.ValidateTransition(schema.TypeValues, s.name, validatableValues, oldValidatable)
 }
 
-// validateConfigValues validates values against the config OpenAPI schema.
-// Returns error if values are provided but no config schema is defined.
-// Previously stored user settings are passed as the old state so that
-// x-deckhouse-validations transition rules (rules referencing oldSelf) can
-// implement immutability and other update-time invariants on ModuleConfig.
-func (s *Storage) validateSettings(values addonutils.Values) error {
+// validateSettings checks effective settings under s.mu, including defaults on both sides of CEL transitions.
+func (s *Storage) validateSettings(settings addonutils.Values, defaults []GrantDefault) (addonutils.Values, error) {
+	values := s.effectiveSettings(settings, defaults)
 	validatableValues := addonutils.Values{s.name: values}
 
 	if s.schemaStorage.GetSchema(schema.TypeSettings) == nil && len(values) > 0 {
-		return errors.New("config schema is not defined but config values were provided")
+		return nil, errors.New("validate config values: config schema is not defined but config values were provided")
 	}
 
 	var oldValidatable addonutils.Values
 	if s.settings != nil {
-		oldValidatable = addonutils.Values{s.name: s.settings}
+		oldValidatable = addonutils.Values{s.name: s.effectiveSettings(s.settings, s.grantDefaults)}
 	}
 
-	return s.schemaStorage.ValidateTransition(schema.TypeSettings, s.name, validatableValues, oldValidatable)
+	if err := s.schemaStorage.ValidateTransition(schema.TypeSettings, s.name, validatableValues, oldValidatable); err != nil {
+		return nil, fmt.Errorf("validate config values: %w", err)
+	}
+
+	return values, nil
 }
 
 // InjectRegistryValue sets the registry value in the static values

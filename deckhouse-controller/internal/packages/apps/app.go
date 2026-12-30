@@ -400,19 +400,15 @@ func (a *Application) ValidateSettings(ctx context.Context, settingsVersion int,
 		return settingscheck.Result{Message: err.Error()}, nil
 	}
 
-	if err := a.values.ValidateSettings(settings); err != nil {
-		return settingscheck.Result{Message: err.Error()}, nil
-	}
-
-	// Validate x-deckhouse-grantable-resource fields against what the project may use.
-	// This is read-only: it must not mutate the running app's values. An unavailable value is
-	// an error, not a verdict: it depends on the grants, which may be given later.
-	if err := a.validateGrants(ctx, settings); err != nil {
+	defaults, err := a.resolveGrantDefaults(ctx, settings)
+	if err != nil {
 		return settingscheck.Result{}, err
 	}
 
-	// apply defaults from config values spec
-	settings = a.values.ApplySettingsDefaults(settings)
+	settings, err = a.values.ValidateSettings(settings, defaults...)
+	if err != nil {
+		return settingscheck.Result{Message: err.Error()}, nil
+	}
 
 	// no need to call the settings check if nothing changed
 	if a.values.GetSettingsChecksum() == settings.Checksum() {
@@ -443,11 +439,13 @@ func (a *Application) ApplySettings(ctx context.Context, settingsVersion int, se
 		return err
 	}
 
-	if err = a.resolveGrantDefaults(ctx); err != nil {
+	// A checkpoint may contain previously granted resources that are no longer available.
+	defaults, err := a.resolveGrantDefaults(ctx, nil)
+	if err != nil {
 		return err
 	}
 
-	return a.values.ApplySettings(settings)
+	return a.values.ApplySettings(settings, defaults...)
 }
 
 // convertSettings converts settings to the latest schema version.
@@ -492,54 +490,23 @@ func (a *Application) LatestSettingsVersion() int {
 	return a.converter.LatestVersion()
 }
 
-// resolveGrantDefaults resolves the per-project default for every
-// x-deckhouse-grantable-resource settings field and stores the results on the
-// values storage. Resources without an available default (multitenancy disabled,
-// no catalog, or an empty default) are skipped.
-func (a *Application) resolveGrantDefaults(ctx context.Context) error {
+// resolveGrantDefaults checks explicit resource choices and returns project defaults.
+// Pass nil to resolve defaults without checking previously accepted choices.
+func (a *Application) resolveGrantDefaults(ctx context.Context, settings addonutils.Values) ([]values.GrantDefault, error) {
 	refs, err := a.values.GrantRefs()
 	if err != nil {
-		return fmt.Errorf("collect grant refs: %w", err)
+		return nil, fmt.Errorf("collect grant refs: %w", err)
 	}
 	if len(refs) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	catalogs, err := a.resolveCatalogs(ctx, refs)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	defaults := make([]values.GrantDefault, 0, len(refs))
-	for _, ref := range refs {
-		catalog := catalogs[ref.Resource]
-		if !catalog.Found || catalog.Default == "" {
-			continue
-		}
-		defaults = append(defaults, values.GrantDefault{Path: ref.Path, Value: catalog.Default})
-	}
-
-	a.values.SetGrantDefaults(defaults)
-	return nil
-}
-
-// validateGrants rejects settings whose x-deckhouse-grantable-resource field
-// carries a value that is not available to the project. Resources without a
-// resolved catalog are skipped (the feature is inactive for them).
-func (a *Application) validateGrants(ctx context.Context, settings addonutils.Values) error {
-	refs, err := a.values.GrantRefs()
-	if err != nil {
-		return fmt.Errorf("collect grant refs: %w", err)
-	}
-	if len(refs) == 0 {
-		return nil
-	}
-
-	catalogs, err := a.resolveCatalogs(ctx, refs)
-	if err != nil {
-		return err
-	}
-
+	var defaults []values.GrantDefault
 	for _, ref := range refs {
 		catalog := catalogs[ref.Resource]
 		if !catalog.Found {
@@ -548,16 +515,19 @@ func (a *Application) validateGrants(ctx context.Context, settings addonutils.Va
 
 		value, ok := stringAtPath(settings, ref.Path)
 		if !ok || value == "" {
+			if catalog.Default != "" {
+				defaults = append(defaults, values.GrantDefault{Path: ref.Path, Value: catalog.Default})
+			}
 			continue
 		}
 
 		if !catalog.IsAvailable(value) {
-			return fmt.Errorf("field %q: %q is not available to this project for resource %q (available: %v)",
+			return nil, fmt.Errorf("field %q: %q is not available to this project for resource %q (available: %v)",
 				strings.Join(ref.Path, "."), value, ref.Resource, catalog.Available)
 		}
 	}
 
-	return nil
+	return defaults, nil
 }
 
 // resolveCatalogs resolves the catalog for every distinct resource referenced by

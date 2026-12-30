@@ -342,12 +342,10 @@ func (m *Module) ValidateSettings(ctx context.Context, settingsVersion int, sett
 		return settingscheck.Result{Message: err.Error()}, nil
 	}
 
-	if err = m.values.ValidateSettings(settings); err != nil {
+	settings, err = m.values.ValidateSettings(settings)
+	if err != nil {
 		return settingscheck.Result{Message: err.Error()}, nil
 	}
-
-	// apply defaults from config values spec
-	settings = m.values.ApplySettingsDefaults(settings)
 
 	// no need to call the settings check if nothing changed
 	if m.values.GetSettingsChecksum() == settings.Checksum() {

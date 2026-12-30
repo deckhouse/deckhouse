@@ -306,10 +306,7 @@ func (m *Module) validatedSettings(version int, settings addonutils.Values) (add
 	if err != nil {
 		return nil, err
 	}
-	if err := m.values.ValidateSettings(converted); err != nil {
-		return nil, err
-	}
-	return converted, nil
+	return m.values.ValidateSettings(converted)
 }
 
 // PrepareGlobalCheckpoint returns effective legacy settings without mutating Global before boot.
@@ -322,7 +319,7 @@ func (m *Module) PrepareGlobalCheckpoint(version int, settings addonutils.Values
 	if err != nil {
 		return nil, 0, err
 	}
-	return m.values.ApplySettingsDefaults(converted), latest, nil
+	return converted, latest, nil
 }
 
 // ApplySettings converts settings to the latest schema version (if a converter

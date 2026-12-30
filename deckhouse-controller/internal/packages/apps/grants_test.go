@@ -66,22 +66,28 @@ func TestValidateGrants(t *testing.T) {
 	}})
 
 	t.Run("allows available value", func(t *testing.T) {
-		require.NoError(t, app.validateGrants(context.Background(), addonutils.Values{"storageClass": "hdd"}))
+		result, err := app.ValidateSettings(t.Context(), 0, addonutils.Values{"storageClass": "hdd"})
+		require.NoError(t, err)
+		require.True(t, result.Valid, result.Message)
 	})
 
 	// An error, not a verdict: it depends on the grants, so the final gate retries it.
 	t.Run("rejects unavailable value as an error", func(t *testing.T) {
-		err := app.validateGrants(context.Background(), addonutils.Values{"storageClass": "nvme"})
+		_, err := app.ValidateSettings(t.Context(), 0, addonutils.Values{"storageClass": "nvme"})
 		require.ErrorContains(t, err, "not available")
 	})
 
 	t.Run("allows empty value", func(t *testing.T) {
-		require.NoError(t, app.validateGrants(context.Background(), addonutils.Values{}))
+		result, err := app.ValidateSettings(t.Context(), 0, addonutils.Values{})
+		require.NoError(t, err)
+		require.True(t, result.Valid, result.Message)
 	})
 
 	t.Run("skips validation when feature inactive", func(t *testing.T) {
 		inactive := newTestApp(t, grants.NoopResolver{})
-		require.NoError(t, inactive.validateGrants(context.Background(), addonutils.Values{"storageClass": "nvme"}))
+		result, err := inactive.ValidateSettings(t.Context(), 0, addonutils.Values{"storageClass": "nvme"})
+		require.NoError(t, err)
+		require.True(t, result.Valid, result.Message)
 	})
 }
 
@@ -140,4 +146,29 @@ func TestApplyGrantDefaults(t *testing.T) {
 		settings := noDefault.GetSettings()
 		assert.Nil(t, settings["storageClass"])
 	})
+}
+
+// TestInvalidGrantDefault rejects new project defaults without changing active settings.
+func TestInvalidGrantDefault(t *testing.T) {
+	app := newTestApp(t, stubResolver{catalog: grants.Catalog{Found: true, Default: "ssd"}})
+	store, err := values.NewStorage("test", nil, []byte(grantSettings+`    enum: [ssd]
+  replicas:
+    type: integer
+`), nil)
+	require.NoError(t, err)
+	app.values = store
+	require.NoError(t, app.ApplySettings(t.Context(), 0, nil))
+
+	result, err := app.ValidateSettings(t.Context(), 0, addonutils.Values{"replicas": "bad"})
+	require.NoError(t, err)
+	require.False(t, result.Valid)
+	require.Contains(t, result.Message, "replicas")
+
+	app.grantResolver = stubResolver{catalog: grants.Catalog{Found: true, Default: "hdd"}}
+	result, err = app.ValidateSettings(t.Context(), 0, nil)
+	require.NoError(t, err)
+	require.False(t, result.Valid)
+	require.Contains(t, result.Message, "storageClass")
+	require.ErrorContains(t, app.ApplySettings(t.Context(), 0, nil), "storageClass")
+	require.Equal(t, "ssd", app.GetSettings()["storageClass"])
 }
