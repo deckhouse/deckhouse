@@ -40,6 +40,7 @@ func IsSettingsConversionFile(name string) bool {
 type Converter struct {
 	latest      int
 	conversions map[int]string
+	down        map[int]string // nil for legacy callers, empty for an upgrade-only package chain
 }
 
 // NewConverterFromDir reads conversion files from the given directory
@@ -47,7 +48,17 @@ type Converter struct {
 // Reads v<N>.yaml and v<N>.yml files; each must contain a "version" field and
 // a "conversions" list of jq expressions.
 func NewConverterFromDir(pathToConversions string) (*Converter, error) {
+	return newConverterFromDir(pathToConversions, false)
+}
+
+// NewPackageConverterFromDir also accepts directional conversions for Module v2 and Application.
+func NewPackageConverterFromDir(dir string) (*Converter, error) {
+	return newConverterFromDir(dir, true)
+}
+
+func newConverterFromDir(pathToConversions string, directional bool) (*Converter, error) {
 	c := &Converter{conversions: make(map[int]string), latest: 1}
+	steps := make(map[int]Step)
 	conversionsDir, err := os.ReadDir(pathToConversions)
 	if err != nil {
 		return nil, fmt.Errorf("read dir: %w", err)
@@ -56,14 +67,36 @@ func NewConverterFromDir(pathToConversions string) (*Converter, error) {
 		if file.IsDir() || !IsSettingsConversionFile(file.Name()) {
 			continue
 		}
-		v, conversion, err := readConversions(path.Join(pathToConversions, file.Name()))
+		data, err := os.ReadFile(path.Join(pathToConversions, file.Name()))
 		if err != nil {
-			return nil, fmt.Errorf("read conversions: %w", err)
+			return nil, fmt.Errorf("read file: %w", err)
 		}
+		var fileData struct {
+			Version     int
+			Conversions Step
+		}
+		if err = yaml.Unmarshal(data, &fileData); err != nil {
+			return nil, fmt.Errorf("read conversions %s: %w", file.Name(), err)
+		}
+		v, step := fileData.Version, fileData.Conversions
+		if directional {
+			if _, ok := steps[v]; ok {
+				return nil, fmt.Errorf("duplicate conversion version %d", v)
+			}
+			steps[v] = step
+			continue
+		}
+		if step.Down != nil {
+			return nil, errors.New("directional conversions require Module v2 or Application")
+		}
+		conversion := strings.Join(step.Up, " | ")
 		if v > c.latest {
 			c.latest = v
 		}
 		c.conversions[v] = conversion
+	}
+	if directional {
+		return NewPackageConverter(steps)
 	}
 	return c, nil
 }
@@ -93,19 +126,50 @@ func NewConverter(conversions map[int][]string) (*Converter, error) {
 	return c, nil
 }
 
-func readConversions(path string) (int, string, error) {
-	data, err := os.ReadFile(path)
+// Step describes the transition between version N-1 and N. Legacy lists
+// have only Up. A directional step must explicitly define both directions.
+type Step struct {
+	Up   []string `json:"up"`
+	Down []string `json:"down"`
+}
+
+func (s *Step) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '[' {
+		*s = Step{}
+		return json.Unmarshal(data, &s.Up)
+	}
+	type directions Step
+	var d directions
+	if err := json.Unmarshal(data, &d); err != nil {
+		return err
+	}
+	if len(d.Up) == 0 || len(d.Down) == 0 {
+		return errors.New("conversions.up and conversions.down must both be non-empty")
+	}
+	*s = Step(d)
+	return nil
+}
+
+// NewPackageConverter builds a package chain, including legacy upgrade-only steps.
+func NewPackageConverter(steps map[int]Step) (*Converter, error) {
+	up := make(map[int][]string, len(steps))
+	down := make(map[int]string)
+	for version, step := range steps {
+		up[version] = step.Up
+		if step.Down != nil {
+			expr := strings.Join(step.Down, " | ")
+			if _, err := gojq.Parse(expr); err != nil {
+				return nil, fmt.Errorf("parse down conversion version %d: %w", version, err)
+			}
+			down[version] = expr
+		}
+	}
+	c, err := NewConverter(up)
 	if err != nil {
-		return 0, "", fmt.Errorf("read file: %w", err)
+		return nil, err
 	}
-	var parsed struct {
-		Version     int
-		Conversions []string
-	}
-	if err = yaml.Unmarshal(data, &parsed); err != nil {
-		return 0, "", fmt.Errorf("unmarshal: %w", err)
-	}
-	return parsed.Version, strings.Join(parsed.Conversions, " | "), nil
+	c.down = down
+	return c, nil
 }
 
 func (c *Converter) LatestVersion() int {
@@ -139,22 +203,53 @@ func (c *Converter) ConvertToLatest(currentVersion int, settings map[string]inte
 }
 
 func (c *Converter) ConvertTo(currentVersion, version int, settings map[string]interface{}) (int, map[string]interface{}, error) {
-	if currentVersion == c.latest || settings == nil || c.conversions == nil {
-		return currentVersion, settings, nil
-	}
 	if version == 0 {
 		version = c.latest
 	}
-	var err error
-	for currentVersion++; currentVersion <= version; currentVersion++ {
-		if settings, err = c.convert(currentVersion, settings); err != nil {
-			return currentVersion, nil, err
+	if c.down != nil {
+		if !c.IsKnownVersion(currentVersion) || !c.IsKnownVersion(version) {
+			return currentVersion, nil, fmt.Errorf("unsupported settings conversion %d -> %d (latest %d)", currentVersion, version, c.latest)
+		}
+		if settings == nil && currentVersion != version {
+			settings = make(map[string]any)
+		}
+		if currentVersion > version {
+			return c.downgrade(currentVersion, version, settings)
+		}
+	} else if currentVersion == c.latest || settings == nil || c.conversions == nil {
+		return currentVersion, settings, nil
+	}
+
+	for v := currentVersion + 1; v <= version; v++ {
+		var err error
+		settings, err = convert(c.conversions[v], settings)
+		if err != nil {
+			return v, nil, err
 		}
 	}
-	return c.latest, settings, err
+	if c.down == nil {
+		// Legacy callers expect the latest version even for a partial upgrade.
+		return c.latest, settings, nil
+	}
+	return version, settings, nil
 }
-func (c *Converter) convert(version int, settings map[string]interface{}) (map[string]interface{}, error) {
-	conversion := c.conversions[version]
+
+func (c *Converter) downgrade(from, to int, settings map[string]any) (int, map[string]any, error) {
+	for v := from; v > to; v-- {
+		expr := c.down[v]
+		if expr == "" {
+			return v, nil, fmt.Errorf("missing down conversion from version %d to %d", v, v-1)
+		}
+		var err error
+		settings, err = convert(expr, settings)
+		if err != nil {
+			return v, nil, fmt.Errorf("convert settings %d -> %d: %w", v, v-1, err)
+		}
+	}
+	return to, settings, nil
+}
+
+func convert(conversion string, settings map[string]interface{}) (map[string]interface{}, error) {
 	if conversion == "" {
 		return nil, errors.New("conversion not found")
 	}
@@ -176,8 +271,9 @@ func (c *Converter) convert(version int, settings map[string]interface{}) (map[s
 	return filtered, nil
 }
 
+// TestConvert checks a conversion in either direction. A target of zero selects the latest version.
 func TestConvert(rawSettings, rawExpected, pathToConversions string, currentVersion, version int) error {
-	converter, err := NewConverterFromDir(pathToConversions)
+	converter, err := NewPackageConverterFromDir(pathToConversions)
 	if err != nil {
 		return err
 	}

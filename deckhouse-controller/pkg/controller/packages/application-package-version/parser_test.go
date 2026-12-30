@@ -257,3 +257,30 @@ items:
 	require.NoError(t, err)
 	require.JSONEq(t, string(raw), string(again))
 }
+
+func TestApplicationDirectionalConversions(t *testing.T) {
+	img := metadataTar(t, map[string]string{
+		"openapi/conversions/v2.yaml": "version: 2\nconversions: [.b = .a, del(.a)]\n",
+		"openapi/conversions/v3.yaml": "version: 3\nconversions:\n  up: [.c = .b, del(.b)]\n  down: [.b = .c, del(.c)]\n",
+	})
+	meta, err := (&reconciler{}).parseVersionMetadataByImage(t.Context(), img)
+	require.NoError(t, err)
+	apv := new(v1alpha1.ApplicationPackageVersion)
+	apv.Status.PackageSchemas = meta.schemas
+	require.Equal(t, []v1alpha1.PackageSettingsConversion{
+		{Version: 2, Expr: []string{".b = .a", "del(.a)"}},
+		{Version: 3, Up: []string{".c = .b", "del(.b)"}, Down: []string{".b = .c", "del(.c)"}},
+	}, meta.schemas.SettingsConversions)
+	converter, err := apv.DeepCopy().Status.PackageSchemas.SettingsConverter()
+	require.NoError(t, err)
+	v, settings, err := converter.ConvertToLatest(1, map[string]any{"a": "value"})
+	require.NoError(t, err)
+	require.Equal(t, 3, v)
+	require.Equal(t, map[string]any{"c": "value"}, settings)
+	v, settings, err = converter.ConvertTo(3, 2, settings)
+	require.NoError(t, err)
+	require.Equal(t, 2, v)
+	require.Equal(t, map[string]any{"b": "value"}, settings)
+	_, _, err = converter.ConvertTo(2, 1, settings)
+	require.ErrorContains(t, err, "missing down conversion")
+}

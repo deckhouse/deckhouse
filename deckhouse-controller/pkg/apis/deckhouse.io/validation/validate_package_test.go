@@ -242,3 +242,16 @@ func newAdmissionReview(operation string, obj, oldObj any) *admissionv1.Admissio
 	}
 	return review
 }
+
+func TestSettingsConverterMixedStatusFormats(t *testing.T) {
+	converter, err := settingsConverter(&v1alpha1.PackageVersionStatusSchemas{
+		SettingsConversions: []v1alpha1.PackageSettingsConversion{
+			{Version: 2, Expr: []string{".b = .a", "del(.a)"}},
+			{Version: 3, Up: []string{".c = .b", "del(.b)"}, Down: []string{".b = .c", "del(.c)"}},
+		},
+	})
+	require.NoError(t, err)
+	settings, err := convertSettingsToLatest(converter, 1, map[string]any{"a": "value"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"c": "value"}, settings)
+}

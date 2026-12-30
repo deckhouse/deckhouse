@@ -96,3 +96,29 @@ func metadataTar(t *testing.T, files map[string]string) *bytes.Buffer {
 
 	return &img
 }
+
+func TestModuleDirectionalConversions(t *testing.T) {
+	raw := `version: 2
+conversions:
+  up: [.new = .old, del(.old)]
+  down: [.old = .new, del(.new)]
+description:
+  en: Rename old to new.
+`
+	img := metadataTar(t, map[string]string{"openapi/conversions/v2.yaml": raw})
+	meta, err := (&reconciler{}).parseVersionMetadataByImage(t.Context(), img)
+	require.NoError(t, err)
+	mpv := new(v1alpha1.ModulePackageVersion)
+	mpv.Status.PackageSchemas = meta.schemas
+	step := meta.schemas.SettingsConversions[0]
+	require.Equal(t, []string{".new = .old", "del(.old)"}, step.Up)
+	require.Nil(t, step.Expr)
+	require.Equal(t, []string{".old = .new", "del(.new)"}, step.Down)
+	require.Equal(t, "Rename old to new.", step.Descriptions.En)
+	converter, err := mpv.DeepCopy().Status.PackageSchemas.SettingsConverter()
+	require.NoError(t, err)
+	version, settings, err := converter.ConvertTo(2, 1, map[string]any{"new": "value"})
+	require.NoError(t, err)
+	require.Equal(t, 1, version)
+	require.Equal(t, map[string]any{"old": "value"}, settings)
+}

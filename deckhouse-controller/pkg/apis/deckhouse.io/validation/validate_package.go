@@ -294,12 +294,7 @@ func settingsConverter(schemas *v1alpha1.PackageVersionStatusSchemas) (*conversi
 		return nil, nil
 	}
 
-	conversions := make(map[int][]string, len(schemas.SettingsConversions))
-	for _, c := range schemas.SettingsConversions {
-		conversions[c.Version] = c.Expr
-	}
-
-	converter, err := conversion.NewConverter(conversions)
+	converter, err := schemas.SettingsConverter()
 	if err != nil {
 		return nil, fmt.Errorf("build the settings converter: %w", err)
 	}

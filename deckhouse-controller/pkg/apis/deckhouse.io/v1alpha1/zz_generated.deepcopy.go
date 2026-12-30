@@ -3351,6 +3351,16 @@ func (in *PackageSettingsConversion) DeepCopyInto(out *PackageSettingsConversion
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
+	if in.Up != nil {
+		in, out := &in.Up, &out.Up
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+	if in.Down != nil {
+		in, out := &in.Down, &out.Down
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	if in.Descriptions != nil {
 		in, out := &in.Descriptions, &out.Descriptions
 		*out = new(PackageSettingsConversionDescriptions)

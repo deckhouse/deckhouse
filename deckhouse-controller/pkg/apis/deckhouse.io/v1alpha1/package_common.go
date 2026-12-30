@@ -213,20 +213,39 @@ type PackageVersionStatusSchemas struct {
 	// +mapType=atomic
 	ValuesSchema *PackageSchema `json:"valuesSchema,omitempty"`
 
-	// Conversions that bring settings written for an older settings schema version to the latest one, ordered by version.
+	// Conversions between adjacent settings schema versions, sorted by version in ascending order.
 	//
 	// Empty when the package has a single settings schema version.
 	// +optional
 	SettingsConversions []PackageSettingsConversion `json:"settingsConversions,omitempty"`
 }
 
-// PackageSettingsConversion converts settings of the previous settings schema version to Version.
+// PackageSettingsConversion defines how to convert settings between two adjacent schema versions.
+//
+// Each entry contains either `expr` or both `up` and `down`. The list can contain entries in both formats.
+// +kubebuilder:validation:XValidation:rule="has(self.expr) != has(self.up) && has(self.up) == has(self.down)",message="specify either expr alone or both up and down"
 type PackageSettingsConversion struct {
-	// Settings schema version the conversion produces; it converts settings of the previous version.
+	// Higher of the two adjacent settings schema versions.
+	//
+	// This is the target version for `up` and `expr` and the source version for `down`.
 	Version int `json:"version"`
 
-	// jq expressions applied to the settings in order.
-	Expr []string `json:"expr"`
+	// Ordered list of jq expressions that convert settings from the previous schema version to `version`.
+	//
+	// Deprecated: Use `up` and `down` together for bidirectional conversions. `expr` supports only upgrades.
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	Expr []string `json:"expr,omitempty"`
+
+	// Ordered list of jq expressions that convert settings from the previous schema version to `version`.
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	Up []string `json:"up,omitempty"`
+
+	// Ordered list of jq expressions that convert settings from `version` to the previous schema version.
+	// +optional
+	// +kubebuilder:validation:MinItems=1
+	Down []string `json:"down,omitempty"`
 
 	// Localized description of the changes in this settings schema version.
 	// +optional

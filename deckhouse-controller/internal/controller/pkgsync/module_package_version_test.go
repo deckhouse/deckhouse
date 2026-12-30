@@ -85,7 +85,7 @@ func TestSyncModulePackageVersionsFromImage(t *testing.T) {
 		writeOpenAPI(t, filepath.Join(dir, "900-echo"), "type: object\n", "")
 		writeConversions(t, filepath.Join(dir, "900-echo"), map[string]string{
 			"v2.yaml":             "version: 2\nconversions:\n- .b = .a\ndescription:\n  en: renamed\n",
-			"v3.yaml":             "version: 3\nconversions:\n- .c = .b\n",
+			"v3.yaml":             "version: 3\nconversions:\n  up: [.c = .b]\n  down: [.b = .c]\n",
 			"conversions_test.go": "package conversions\n",
 		})
 
@@ -96,7 +96,7 @@ func TestSyncModulePackageVersionsFromImage(t *testing.T) {
 		require.NotNil(t, mpv.Status.PackageSchemas)
 		assert.Equal(t, []v1alpha1.PackageSettingsConversion{
 			{Version: 2, Expr: []string{".b = .a"}, Descriptions: &v1alpha1.PackageSettingsConversionDescriptions{En: "renamed"}},
-			{Version: 3, Expr: []string{".c = .b"}},
+			{Version: 3, Up: []string{".c = .b"}, Down: []string{".b = .c"}},
 		}, mpv.Status.PackageSchemas.SettingsConversions)
 	})
 

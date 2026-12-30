@@ -73,6 +73,29 @@ func ParsePackageSchemas(settings, values []byte, conversions [][]byte) (*Packag
 	}, nil
 }
 
+// UpgradeExpressions reads both formats of the package version status.
+func (c PackageSettingsConversion) UpgradeExpressions() []string {
+	if c.Up != nil {
+		return c.Up
+	}
+	return c.Expr
+}
+
+// SettingsConverter reconstructs the conversion chain from the source package
+// version. An older target package cannot know the steps introduced later.
+func (schemas *PackageVersionStatusSchemas) SettingsConverter() (*conversion.Converter, error) {
+	steps := make(map[int]conversion.Step)
+	if schemas != nil {
+		for _, c := range schemas.SettingsConversions {
+			if _, exists := steps[c.Version]; exists {
+				return nil, fmt.Errorf("duplicate conversion version %d", c.Version)
+			}
+			steps[c.Version] = conversion.Step{Up: c.UpgradeExpressions(), Down: c.Down}
+		}
+	}
+	return conversion.NewPackageConverter(steps)
+}
+
 // parseSettingsConversions parses the raw conversion files into a chain ordered by
 // version; each holds expressions and the versions run from 2 without a gap or a
 // duplicate. None yields nil.
@@ -85,7 +108,7 @@ func parseSettingsConversions(raws [][]byte) ([]PackageSettingsConversion, error
 	for _, raw := range raws {
 		var file struct {
 			Version     int                                    `json:"version"`
-			Conversions []string                               `json:"conversions"`
+			Conversions conversion.Step                        `json:"conversions"`
 			Description *PackageSettingsConversionDescriptions `json:"description,omitempty"`
 		}
 
@@ -93,15 +116,17 @@ func parseSettingsConversions(raws [][]byte) ([]PackageSettingsConversion, error
 			return nil, fmt.Errorf("unmarshal conversion: %w", err)
 		}
 
-		if len(file.Conversions) == 0 {
+		if len(file.Conversions.Up) == 0 {
 			return nil, fmt.Errorf("conversion version %d: no conversions", file.Version)
 		}
 
-		conversions = append(conversions, PackageSettingsConversion{
-			Version:      file.Version,
-			Expr:         file.Conversions,
-			Descriptions: file.Description,
-		})
+		step := PackageSettingsConversion{Version: file.Version, Descriptions: file.Description}
+		if file.Conversions.Down == nil {
+			step.Expr = file.Conversions.Up
+		} else {
+			step.Up, step.Down = file.Conversions.Up, file.Conversions.Down
+		}
+		conversions = append(conversions, step)
 	}
 
 	slices.SortFunc(conversions, func(a, b PackageSettingsConversion) int {

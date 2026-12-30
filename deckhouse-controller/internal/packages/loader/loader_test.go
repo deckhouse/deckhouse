@@ -526,3 +526,37 @@ func (s *LoaderTestSuite) TestLoadModuleConfNotFound() {
 	require.ErrorIs(s.T(), err, loader.ErrPackageNotFound)
 	s.Nil(cfg)
 }
+
+func (s *LoaderTestSuite) TestModuleDirectionalConversions() {
+	dir := s.T().TempDir()
+	require.NoError(s.T(), os.WriteFile(filepath.Join(dir, "package.yaml"), []byte("apiVersion: v1\ntype: Module\nname: echo\nversion: v1.0.0\n"), 0600))
+	conversions := filepath.Join(dir, "openapi", "conversions")
+	require.NoError(s.T(), os.MkdirAll(conversions, 0755))
+	require.NoError(s.T(), os.WriteFile(filepath.Join(conversions, "v2.yaml"), []byte("version: 2\nconversions:\n  up: [.new = .old, del(.old)]\n  down: [.old = .new, del(.new)]\n"), 0600))
+	cfg, err := loader.LoadModuleConf(s.T().Context(), dir, "echo", s.logger)
+	require.NoError(s.T(), err)
+	version, settings, err := cfg.Conversions.ConvertTo(2, 1, map[string]any{"new": "value"})
+	require.NoError(s.T(), err)
+	s.Equal(1, version)
+	s.Equal(map[string]any{"old": "value"}, settings)
+}
+
+func (s *LoaderTestSuite) TestApplicationDirectionalConversions() {
+	t := s.T()
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "package.yaml"), []byte("apiVersion: v1\ntype: Application\nname: echo\nversion: v1.0.0\n"), 0600))
+	conversions := filepath.Join(dir, "openapi", "conversions")
+	require.NoError(t, os.MkdirAll(conversions, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(conversions, "v2.yaml"), []byte("version: 2\nconversions:\n  up: [.new = .old, del(.old)]\n  down: [.old = .new, del(.new)]\n"), 0600))
+	cfg, err := loader.LoadAppConf(t.Context(), dir, "default.echo", s.logger)
+	require.NoError(t, err)
+	original := map[string]any{"old": "value"}
+	v, settings, err := cfg.Conversions.ConvertToLatest(1, original)
+	require.NoError(t, err)
+	require.Equal(t, 2, v)
+	require.Equal(t, map[string]any{"new": "value"}, settings)
+	v, settings, err = cfg.Conversions.ConvertTo(2, 1, settings)
+	require.NoError(t, err)
+	require.Equal(t, 1, v)
+	require.Equal(t, original, settings)
+}

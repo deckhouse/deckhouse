@@ -663,7 +663,7 @@ func loadEmbeddedDigests(packageName string) (map[string]string, error) {
 	return nil, nil
 }
 
-// loadConversions reads conversion rules from the module's openapi/conversions directory.
+// loadConversions reads conversion rules from the package's openapi/conversions directory.
 // Returns nil if the directory does not exist (conversions are optional).
 func loadConversions(moduleDir string) (*conversion.Converter, error) {
 	dir := filepath.Join(moduleDir, "openapi", conversionsDir)
@@ -674,5 +674,5 @@ func loadConversions(moduleDir string) (*conversion.Converter, error) {
 		return nil, fmt.Errorf("stat conversions dir: %w", err)
 	}
 
-	return conversion.NewConverterFromDir(dir)
+	return conversion.NewPackageConverterFromDir(dir)
 }
