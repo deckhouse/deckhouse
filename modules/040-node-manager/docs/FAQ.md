@@ -425,6 +425,10 @@ This is only needed if you have to move a static node from one cluster to anothe
 Evict resources from the node and remove the node from LINSTOR/DRBD using the [instruction](/modules/sds-replicated-volume/stable/faq.html#how-to-evict-drbd-resources-from-a-node) if the node you are cleaning up has LINSTOR/DRBD storage pools.
 {% endalert %}
 
+{% alert level="warning" %}
+If the cluster is unavailable or the node has already been removed from it, that instruction does not apply: the `evict.sh` script it uses works only through an available cluster. In that case, before running `cleanup_static_node.sh`, remove DRBD and the module's volumes from the node with the script from [How do I clean a node of DRBD and module volumes when the cluster is unavailable?](/modules/sds-replicated-volume/stable/faq.html#how-do-i-clean-a-node-of-drbd-and-module-volumes-when-the-cluster-is-unavailable). Note that `cleanup_static_node.sh` removes the platform users on the node and, if it finishes without errors, reboots the node.
+{% endalert %}
+
 1. Delete the node from the Kubernetes cluster:
 
    ```shell
