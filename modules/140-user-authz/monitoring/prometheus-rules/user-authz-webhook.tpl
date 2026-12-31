@@ -1,11 +1,5 @@
-{{- if .Values.userAuthz.enableMultiTenancy }}
-{{- /*
-  The components these alerts watch - the authorization webhook and Permission Browser - are
-  rendered only when multi-tenancy is on, and this file used to be plain YAML, installed either way.
-  So on every cluster with the default enableMultiTenancy: false there was no target to scrape,
-  absent(up{...}) stayed true, and the TargetDown alert below fired permanently five minutes after
-  install. Gating the whole file is the fix: no components, no alerts about them.
-*/}}
+{{- /* CE does not ship the webhook, even when multi-tenancy is enabled. */}}
+{{- if and .Values.userAuthz.enableMultiTenancy (ne .Values.global.deckhouseEdition "CE") }}
 - name: d8.user-authz.webhook.rules
   rules:
   - alert: D8UserAuthzWebhookTargetDown
